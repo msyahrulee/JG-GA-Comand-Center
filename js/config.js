@@ -1,14 +1,14 @@
 /**
- * JG-GA Holding Command Center — Centralized Configuration
+ * JG-GA Holding Command Center — Centralized Configuration (v2.0)
  *
  * IMPORTANT:
- * - Configure default Supabase credentials below when deploying for your team.
+ * - Configure default Supabase credentials below when deploying.
  * - Empty or whitespace-only values saved in localStorage will NEVER overwrite
  *   configured defaults defined in DEFAULT_SUPABASE_CONFIG.
  */
 
 export const STORAGE_PREFIX = 'jg_ga_v1_';
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '2.0.0';
 
 /**
  * Centralized Supabase project defaults.
@@ -75,17 +75,37 @@ export function isSupabaseConfigured() {
 }
 
 /**
- * Authorized Personnel Roster (Role / PIC Switching & Audit Trail)
+ * Single Operator Profile — Dedicated Personal Command Center for Syahrul
  */
-export const PIC_ROSTER = [
-  { id: 'syahrul', name: 'Syahrul', role: 'Admin', title: 'General Affair Admin', initials: 'SY' },
-  { id: 'agil', name: 'Agil Megiansah', role: 'Superintendent', title: 'General Affair Superintendent', initials: 'AM' },
-  { id: 'evelyn', name: 'Evelyn Immanuella', role: 'GA Officer', title: 'General Affair Officer', initials: 'EI' },
-  { id: 'aulia', name: 'Aulia Fitriana', role: 'GA Officer', title: 'General Affair Officer', initials: 'AF' },
-  { id: 'norhayati', name: 'Norhayati', role: 'GA Officer', title: 'General Affair Officer', initials: 'NH' },
-  { id: 'erni', name: 'Erni Mulia Sari', role: 'GA Officer', title: 'General Affair Officer', initials: 'EM' },
-  { id: 'ayuni', name: 'Ayuni Pangastuti', role: 'GA Officer', title: 'General Affair Officer', initials: 'AP' },
-  { id: 'asep', name: 'Asep Mursalim', role: 'GA Officer', title: 'General Affair Officer', initials: 'AS' }
+export const OPERATOR_PROFILE = Object.freeze({
+  id: 'syahrul',
+  name: 'Syahrul',
+  role: 'Admin',
+  title: 'General Affair Admin',
+  initials: 'SY'
+});
+
+/**
+ * Optional autocomplete suggestions for field personnel / drivers in forms
+ */
+export const FIELD_STAFF_SUGGESTIONS = [
+  'Syahrul',
+  'Agil Megiansah',
+  'Evelyn Immanuella',
+  'Aulia Fitriana',
+  'Norhayati',
+  'Erni Mulia Sari',
+  'Ayuni Pangastuti',
+  'Asep Mursalim'
+];
+
+export const DRIVER_SUGGESTIONS = [
+  'Dony Krisdiyanto',
+  'Kasiran',
+  'Agus Sutikno',
+  'Hendra Wijaya',
+  'Rahmat Hidayat',
+  'Slamet Riyadi'
 ];
 
 export const OPNAME_LOCATIONS = [

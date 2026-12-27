@@ -1,19 +1,21 @@
 /**
- * JG-GA Holding Command Center — Module 4: Payment Plan Administration
- * Full lifecycle (Draft -> Submitted -> Verified -> Paid), strict total-amount
- * cross-check / audit summary, vendor breakdown, due-date calendar view,
- * duplicate & anomaly checker, Smart Import, Salin TSV & CSV export.
- * Explicitly contains NO auto-allocate feature.
+ * JG-GA Holding Command Center — Module 4: Payment Plan Administration (v2.0)
+ *
+ * Dedicated Single-Operator Edition for Syahrul:
+ * - Zero-cursor-jump search & Finance Cross-Check input
+ * - Full unlocked lifecycle (Draft -> Submitted -> Verified -> Paid)
+ * - Bulk checkbox selection with live Selected Rupiah Sum, Batch TSV Copy, Batch Status, & Official Batch Printout
+ * - 1-click "Duplikat" for recurring monthly vendor invoices
+ * - Sortable columns, pagination, Vendor Breakdown, Due-Date Calendar, & Pre-Export Anomaly Audit
+ * - Strictly NO auto-allocate feature
  */
 
 import {
   getCollection,
   upsertRecord,
-  deleteRecord,
+  bulkUpdateRecords,
   getUnitShort,
-  getUnitLabel,
-  getActiveUser,
-  canApproveOrVerify
+  getUnitLabel
 } from '../storage.js';
 import {
   esc,
@@ -29,74 +31,115 @@ import {
 } from '../utils/format.js';
 import { generateNextPlanCode } from '../utils/numbering.js';
 import { checkPaymentPlanAnomalies } from '../utils/anomaly.js';
+import {
+  sortItems,
+  renderSortTh,
+  bindSortHeaders,
+  paginateItems,
+  renderPaginationBar,
+  bindPaginationBar,
+  confirmAction,
+  openOfficialDocumentPreview
+} from '../utils/ui.js';
 
-let searchQ = '';
-let filterUnit = 'all';
-let filterStatus = 'all';
-let activeTab = 'list'; // 'list' | 'vendor' | 'calendar'
-let controlTotalInput = ''; // Optional user-entered control sum for strict audit cross-check
+const viewState = {
+  searchQ: '',
+  filterUnit: 'all',
+  filterStatus: 'all',
+  activeTab: 'list', // 'list' | 'vendor' | 'calendar'
+  controlTotalInput: '',
+  sort: { key: 'due_date', dir: 'asc' },
+  page: 1,
+  pageSize: 25,
+  selectedIds: new Set()
+};
 
 const PP_STATUS = {
-  draft: { label: 'Draft', cls: 'badge-neutral', next: 'submitted', nextLabel: 'Ajukan (Submit)' },
-  submitted: { label: 'Submitted', cls: 'badge-warning', next: 'verified', nextLabel: 'Verifikasi', requiresApprover: true },
-  verified: { label: 'Verified', cls: 'badge-info', next: 'paid', nextLabel: 'Tandai Lunas (Paid)', requiresApprover: true },
+  draft: { label: 'Draft', cls: 'badge-neutral', next: 'submitted', nextLabel: 'Submit' },
+  submitted: { label: 'Submitted', cls: 'badge-warning', next: 'verified', nextLabel: 'Verifikasi' },
+  verified: { label: 'Verified', cls: 'badge-info', next: 'paid', nextLabel: 'Set Paid' },
   paid: { label: 'Paid', cls: 'badge-success', next: null, nextLabel: '' }
 };
 
-function openPaymentModal(existing, ctx) {
+function getFilteredPlans(allPlans) {
+  const q = viewState.searchQ.trim().toLowerCase();
+  const filtered = allPlans.filter((p) => {
+    if (viewState.filterUnit !== 'all' && p.unit_id !== viewState.filterUnit) return false;
+    if (viewState.filterStatus !== 'all' && p.status !== viewState.filterStatus) return false;
+    if (q) {
+      const hay = `${p.plan_code} ${p.vendor_name} ${p.description} ${getUnitLabel(p.unit_id)} ${p.notes || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  return sortItems(filtered, viewState.sort.key, viewState.sort.dir, {
+    plan_code: (p) => p.plan_code || '',
+    unit: (p) => getUnitShort(p.unit_id),
+    vendor_name: (p) => p.vendor_name || '',
+    amount: (p) => Number(p.amount) || 0,
+    due_date: (p) => p.due_date || '9999-12-31',
+    status: (p) => p.status || ''
+  });
+}
+
+function openPaymentModal(existing, ctx, { isDuplicate = false } = {}) {
   const units = getCollection('units');
   const allPlans = getCollection('payment_plans');
-  const isEdit = Boolean(existing);
+  const isEdit = Boolean(existing) && !isDuplicate;
   const defaultCode = isEdit ? existing.plan_code : generateNextPlanCode(allPlans, todayISO());
-  const approver = canApproveOrVerify();
 
   const bodyHtml = `
     <form id="ppForm" class="form-grid">
       <div class="form-group">
-        <label class="form-label">ID / Kode Pengajuan <span class="req">*</span></label>
+        <label class="form-label" for="ppCode">ID / Kode Pengajuan <span class="req">*</span></label>
         <input type="text" id="ppCode" class="input mono fw-600" value="${esc(defaultCode)}" required />
       </div>
       <div class="form-group">
-        <label class="form-label">Unit Bisnis / Departemen <span class="req">*</span></label>
+        <label class="form-label" for="ppUnit">Unit Bisnis / Departemen <span class="req">*</span></label>
         <select id="ppUnit" class="select" required>
           <option value="">— Pilih Unit Bisnis —</option>
           ${units.map((u) => `<option value="${esc(u.id)}" ${existing?.unit_id === u.id ? 'selected' : ''}>${esc(u.code)} — ${esc(u.name)}</option>`).join('')}
         </select>
       </div>
       <div class="form-group full">
-        <label class="form-label">Vendor / Penerima Pembayaran <span class="req">*</span></label>
+        <label class="form-label" for="ppVendor">Vendor / Penerima Pembayaran <span class="req">*</span></label>
         <input type="text" id="ppVendor" class="input" value="${esc(existing?.vendor_name || '')}" placeholder="Nama PT / CV / Rekanan" required />
       </div>
       <div class="form-group full">
-        <label class="form-label">Deskripsi / Uraian Tagihan <span class="req">*</span></label>
+        <label class="form-label" for="ppDesc">Deskripsi / Uraian Tagihan <span class="req">*</span></label>
         <input type="text" id="ppDesc" class="input" value="${esc(existing?.description || '')}" placeholder="Uraian invoice, periode, nomor SPK/PO" required />
       </div>
       <div class="form-group">
-        <label class="form-label">Nominal (Rp) <span class="req">*</span></label>
+        <label class="form-label" for="ppAmount">Nominal (Rp) <span class="req">*</span></label>
         <input type="number" id="ppAmount" class="input tabular-nums" min="1" step="1" value="${Number(existing?.amount) || ''}" placeholder="0" required />
       </div>
       <div class="form-group">
-        <label class="form-label">Tanggal Jatuh Tempo</label>
-        <input type="date" id="ppDue" class="input" value="${esc(existing?.due_date || todayISO())}" />
+        <label class="form-label" for="ppDue">Tanggal Jatuh Tempo</label>
+        <input type="date" id="ppDue" class="input" value="${esc(isEdit ? (existing.due_date || todayISO()) : todayISO())}" />
       </div>
       <div class="form-group">
-        <label class="form-label">Status Lifecycle</label>
+        <label class="form-label" for="ppStatus">Status Lifecycle</label>
         <select id="ppStatus" class="select">
-          <option value="draft" ${(existing?.status || 'draft') === 'draft' ? 'selected' : ''}>Draft</option>
-          <option value="submitted" ${existing?.status === 'submitted' ? 'selected' : ''}>Submitted (Menunggu Verifikasi)</option>
-          <option value="verified" ${existing?.status === 'verified' ? 'selected' : ''} ${!approver && existing?.status !== 'verified' ? 'disabled' : ''}>Verified (Disetujui)${!approver ? ' — Perlu Admin/Supt' : ''}</option>
-          <option value="paid" ${existing?.status === 'paid' ? 'selected' : ''} ${!approver && existing?.status !== 'paid' ? 'disabled' : ''}>Paid (Lunas)${!approver ? ' — Perlu Admin/Supt' : ''}</option>
+          <option value="draft" ${(!isEdit || existing?.status === 'draft') ? 'selected' : ''}>Draft</option>
+          <option value="submitted" ${isEdit && existing?.status === 'submitted' ? 'selected' : ''}>Submitted (Diajukan)</option>
+          <option value="verified" ${isEdit && existing?.status === 'verified' ? 'selected' : ''}>Verified (Siap Bayar)</option>
+          <option value="paid" ${isEdit && existing?.status === 'paid' ? 'selected' : ''}>Paid (Lunas)</option>
         </select>
       </div>
       <div class="form-group full">
-        <label class="form-label">Catatan / Nomor Faktur / Bukti Transfer</label>
+        <label class="form-label" for="ppNotes">Catatan / Nomor Faktur / Bukti Transfer</label>
         <textarea id="ppNotes" class="textarea" rows="2">${esc(existing?.notes || '')}</textarea>
       </div>
     </form>
   `;
 
   ctx.openModal({
-    title: isEdit ? `Edit Payment Plan — ${existing.plan_code}` : 'Tambah Pengajuan Payment Plan Baru',
+    title: isEdit
+      ? `Edit Payment Plan — ${existing.plan_code}`
+      : isDuplicate
+        ? `Duplikat Tagihan Baru (${defaultCode})`
+        : 'Tambah Pengajuan Payment Plan Baru',
     bodyHtml,
     footerHtml: `
       <button type="button" class="btn btn-secondary" id="ppCancelBtn">Batal</button>
@@ -113,14 +156,14 @@ function openPaymentModal(existing, ctx) {
       ctx.showToast('Nominal Payment Plan wajib lebih besar dari Rp 0.', 'danger');
       return;
     }
-    const dup = allPlans.some((p) => p.id !== existing?.id && String(p.plan_code).toUpperCase() === code);
+    const dup = allPlans.some((p) => p.id !== (isEdit ? existing.id : null) && String(p.plan_code).toUpperCase() === code);
     if (dup) {
       ctx.showToast(`Kode Pengajuan "${code}" sudah terdaftar.`, 'danger');
       return;
     }
 
     const payload = {
-      id: existing?.id,
+      id: isEdit ? existing.id : undefined,
       plan_code: code,
       unit_id: document.getElementById('ppUnit').value,
       vendor_name: document.getElementById('ppVendor').value.trim(),
@@ -137,6 +180,30 @@ function openPaymentModal(existing, ctx) {
     ctx.closeModal();
     ctx.showToast(`Payment Plan ${payload.plan_code} tersimpan.`, 'success');
     ctx.rerender();
+  });
+}
+
+function openBatchPrintPreview(plans, ctx) {
+  const total = plans.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+  openOfficialDocumentPreview(ctx, {
+    title: 'REKAPITULASI PENGAJUAN PAYMENT PLAN GA',
+    subtitle: `Jumlah Pengajuan: ${plans.length} Item | Total Nominal: ${formatRupiah(total)}`,
+    rightSignerTitle: 'Disetujui / Finance Holding',
+    metaRows: [
+      ['Total Baris Pengajuan', `${plans.length} Pengajuan`],
+      ['Total Nilai Pengajuan', formatRupiah(total)]
+    ],
+    tableHeaders: ['Kode PP', 'Unit', 'Vendor / Penerima', 'Uraian', 'Jatuh Tempo', 'Status', 'Nominal (Rp)'],
+    tableRows: plans.map((p) => [
+      p.plan_code,
+      getUnitShort(p.unit_id),
+      p.vendor_name,
+      p.description,
+      formatDateID(p.due_date),
+      (PP_STATUS[p.status]?.label || p.status),
+      formatRupiah(p.amount)
+    ]),
+    footerNote: 'Seluruh nilai nominal telah melalui validasi silang (audit cross-check) pada sistem JG-GA Holding Command Center.'
   });
 }
 
@@ -187,159 +254,200 @@ function openAnomalyAuditModal(plans, ctx, onProceedExport = null) {
 
 export function renderPaymentPlan(container, ctx) {
   const units = getCollection('units');
-  const allPlans = getCollection('payment_plans').sort((a, b) => String(a.due_date || '9999').localeCompare(String(b.due_date || '9999')));
-  const approver = canApproveOrVerify();
 
-  const filtered = allPlans.filter((p) => {
-    if (filterUnit !== 'all' && p.unit_id !== filterUnit) return false;
-    if (filterStatus !== 'all' && p.status !== filterStatus) return false;
-    if (searchQ) {
-      const hay = `${p.plan_code} ${p.vendor_name} ${p.description} ${getUnitLabel(p.unit_id)} ${p.notes}`.toLowerCase();
-      if (!hay.includes(searchQ.toLowerCase())) return false;
-    }
-    return true;
-  });
-
-  // Strict Audit Cross-Check Sums (calculated in integer cents to guarantee zero floating drift)
-  const sumByStatus = { draft: 0, submitted: 0, verified: 0, paid: 0 };
-  let grandCents = 0;
-  for (const p of filtered) {
-    const cents = Math.round((Number(p.amount) || 0) * 100);
-    grandCents += cents;
-    if (p.status in sumByStatus) sumByStatus[p.status] += cents;
-  }
-  const bucketCheckCents = sumByStatus.draft + sumByStatus.submitted + sumByStatus.verified + sumByStatus.paid;
-  const grandTotal = grandCents / 100;
-  const internalCrossCheckOK = grandCents === bucketCheckCents;
-
-  // User-entered control sum check
-  const controlParsed = controlTotalInput.trim() ? parseCleanNumber(controlTotalInput) : NaN;
-  const hasControlSum = !Number.isNaN(controlParsed);
-  const controlDiff = hasControlSum ? (grandTotal - controlParsed) : 0;
-
-  // Vendor Breakdown
-  const vendorMap = new Map();
-  for (const p of filtered) {
-    const vName = (p.vendor_name || 'Tanpa Vendor').trim();
-    if (!vendorMap.has(vName)) {
-      vendorMap.set(vName, { vendor: vName, count: 0, unpaid: 0, paid: 0, total: 0 });
-    }
-    const row = vendorMap.get(vName);
-    const amt = Number(p.amount) || 0;
-    row.count += 1;
-    row.total += amt;
-    if (p.status === 'paid') row.paid += amt;
-    else row.unpaid += amt;
-  }
-  const vendorRows = Array.from(vendorMap.values()).sort((a, b) => b.total - a.total);
-
-  // Due-date grouping for Calendar/List tab
-  const byDueDate = new Map();
-  for (const p of filtered) {
-    const k = p.due_date || 'Tanpa Tanggal';
-    if (!byDueDate.has(k)) byDueDate.set(k, []);
-    byDueDate.get(k).push(p);
-  }
-  const dueDateEntries = Array.from(byDueDate.entries()).sort((a, b) => a[0].localeCompare(b[0]));
-
-  const buildRowsForExport = () => ({
-    headers: ['Kode Pengajuan', 'Unit Bisnis', 'Vendor / Penerima', 'Deskripsi', 'Nominal (Rp)', 'Jatuh Tempo', 'Status', 'PIC Update', 'Catatan'],
-    rows: filtered.map((p) => [
-      p.plan_code, getUnitLabel(p.unit_id), p.vendor_name, p.description,
-      p.amount, p.due_date, p.status, p.updated_by || p.created_by || '', p.notes || ''
-    ])
-  });
-
+  // Render static toolbar & cross-check input ONCE so typing never jumps cursor
   container.innerHTML = `
     <div class="page-header">
       <div class="page-title-group">
         <h1>Administrasi Payment Plan (27 Unit Bisnis)</h1>
-        <p class="page-subtitle">Kontrol siklus pengajuan (Draft &rarr; Submitted &rarr; Verified &rarr; Paid) dengan validasi silang total nominal ketat sebelum ekspor.</p>
+        <p class="page-subtitle">Kontrol penuh siklus tagihan (Draft &rarr; Submitted &rarr; Verified &rarr; Paid) dengan kalkulator batch &amp; cross-check audit ketat.</p>
       </div>
       <div class="page-actions">
         <button class="btn btn-secondary btn-sm" id="ppAuditBtn">Cek Anomali</button>
         <button class="btn btn-secondary btn-sm" id="ppImportBtn">Impor Excel / CSV</button>
         <button class="btn btn-secondary btn-sm" id="ppCopyTsvBtn">Salin TSV</button>
         <button class="btn btn-secondary btn-sm" id="ppCsvBtn">Unduh CSV</button>
-        <button class="btn btn-secondary btn-sm" id="ppPrintBtn">Cetak</button>
+        <button class="btn btn-secondary btn-sm" id="ppSlipBtn">Rekap Resmi</button>
         <button class="btn btn-primary btn-sm" id="ppAddBtn">+ Ajukan Payment Plan</button>
       </div>
     </div>
 
-    <!-- Strict Audit Cross-Check Panel -->
     <section class="panel">
       <div class="audit-strip">
-        <div class="audit-metric">
-          <span class="audit-metric-label">Draft</span>
-          <span class="audit-metric-val">${formatRupiah(sumByStatus.draft / 100)}</span>
-        </div>
-        <div class="audit-metric">
-          <span class="audit-metric-label">Submitted</span>
-          <span class="audit-metric-val text-warning">${formatRupiah(sumByStatus.submitted / 100)}</span>
-        </div>
-        <div class="audit-metric">
-          <span class="audit-metric-label">Verified (Siap Bayar)</span>
-          <span class="audit-metric-val" style="color:var(--brand-accent);">${formatRupiah(sumByStatus.verified / 100)}</span>
-        </div>
-        <div class="audit-metric">
-          <span class="audit-metric-label">Paid (Lunas)</span>
-          <span class="audit-metric-val text-success">${formatRupiah(sumByStatus.paid / 100)}</span>
-        </div>
-        <div class="audit-metric">
-          <span class="audit-metric-label">Total Audit (${filtered.length} Item)</span>
-          <span class="audit-metric-val">${formatRupiah(grandTotal)}</span>
-        </div>
+        <div id="ppAuditMetricsRegion" style="display:flex;flex-wrap:wrap;gap:20px;flex:1;"></div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <input type="text" id="ppControlTotal" class="input input-sm tabular-nums" style="width:185px;" placeholder="Cross-Check Total (Rp)..." value="${esc(controlTotalInput)}" title="Masukkan total pembanding dari Excel Finance untuk cross-check audit" />
-          ${hasControlSum
-            ? (Math.abs(controlDiff) < 0.01
-              ? `<span class="badge badge-success">COCOK (Selisih Rp 0)</span>`
-              : `<span class="badge badge-danger tabular-nums">SELISIH ${formatRupiah(controlDiff)}</span>`)
-            : `<span class="badge ${internalCrossCheckOK ? 'badge-success' : 'badge-danger'}">${internalCrossCheckOK ? 'Audit Sum Balanced' : 'Mismatch!'}</span>`
-          }
+          <input type="text" id="ppControlTotal" class="input input-sm tabular-nums" style="width:190px;" placeholder="Cross-Check Total (Rp)..." value="${esc(viewState.controlTotalInput)}" aria-label="Cross-Check Total Rupiah" title="Masukkan total pembanding dari Excel Finance untuk cross-check audit" />
+          <span id="ppControlBadge"></span>
         </div>
       </div>
 
-      <div class="tab-bar">
-        <button class="tab-btn ${activeTab === 'list' ? 'active' : ''}" data-pp-tab="list">Daftar Payment Plan (${filtered.length})</button>
-        <button class="tab-btn ${activeTab === 'vendor' ? 'active' : ''}" data-pp-tab="vendor">Rekap per Vendor (${vendorRows.length})</button>
-        <button class="tab-btn ${activeTab === 'calendar' ? 'active' : ''}" data-pp-tab="calendar">Jadwal Jatuh Tempo (${dueDateEntries.length} Tgl)</button>
-      </div>
+      <div class="tab-bar" id="ppTabBar"></div>
 
       <div class="filter-bar">
-        <input type="search" id="ppSearch" class="input input-sm search-input" placeholder="Cari kode PP, vendor, deskripsi, unit..." value="${esc(searchQ)}" />
-        <select id="ppFilterUnit" class="select select-sm">
+        <input type="search" id="ppSearch" class="input input-sm search-input" placeholder="Cari kode PP, vendor, deskripsi, unit..." value="${esc(viewState.searchQ)}" aria-label="Cari payment plan" />
+        <select id="ppFilterUnit" class="select select-sm" aria-label="Filter Unit Bisnis">
           <option value="all">Semua Unit</option>
-          ${units.map((u) => `<option value="${esc(u.id)}" ${filterUnit === u.id ? 'selected' : ''}>${esc(u.code)} — ${esc(u.name)}</option>`).join('')}
+          ${units.map((u) => `<option value="${esc(u.id)}" ${viewState.filterUnit === u.id ? 'selected' : ''}>${esc(u.code)} — ${esc(u.name)}</option>`).join('')}
         </select>
-        <select id="ppFilterStatus" class="select select-sm">
+        <select id="ppFilterStatus" class="select select-sm" aria-label="Filter Status">
           <option value="all">Semua Status</option>
-          <option value="draft" ${filterStatus === 'draft' ? 'selected' : ''}>Draft</option>
-          <option value="submitted" ${filterStatus === 'submitted' ? 'selected' : ''}>Submitted</option>
-          <option value="verified" ${filterStatus === 'verified' ? 'selected' : ''}>Verified</option>
-          <option value="paid" ${filterStatus === 'paid' ? 'selected' : ''}>Paid</option>
+          <option value="draft" ${viewState.filterStatus === 'draft' ? 'selected' : ''}>Draft</option>
+          <option value="submitted" ${viewState.filterStatus === 'submitted' ? 'selected' : ''}>Submitted</option>
+          <option value="verified" ${viewState.filterStatus === 'verified' ? 'selected' : ''}>Verified</option>
+          <option value="paid" ${viewState.filterStatus === 'paid' ? 'selected' : ''}>Paid</option>
         </select>
-        ${!approver ? `<span class="text-muted" style="font-size:12px;margin-left:auto;">Mode <strong>${esc(getActiveUser().role)}</strong>: Verifikasi &amp; Pelunasan memerlukan Admin/Superintendent.</span>` : ''}
       </div>
 
-      ${activeTab === 'list' ? `
+      <div id="ppBulkRegion"></div>
+      <div id="ppTableRegion"></div>
+    </section>
+  `;
+
+  function computeVendorAndCalendar(filtered) {
+    const vendorMap = new Map();
+    const byDueDate = new Map();
+    for (const p of filtered) {
+      const vName = (p.vendor_name || 'Tanpa Vendor').trim();
+      if (!vendorMap.has(vName)) {
+        vendorMap.set(vName, { vendor: vName, count: 0, unpaid: 0, paid: 0, total: 0 });
+      }
+      const row = vendorMap.get(vName);
+      const amt = Number(p.amount) || 0;
+      row.count += 1;
+      row.total += amt;
+      if (p.status === 'paid') row.paid += amt;
+      else row.unpaid += amt;
+
+      const k = p.due_date || 'Tanpa Tanggal';
+      if (!byDueDate.has(k)) byDueDate.set(k, []);
+      byDueDate.get(k).push(p);
+    }
+    return {
+      vendorRows: [...vendorMap.values()].sort((a, b) => b.total - a.total),
+      dueDateEntries: [...byDueDate.entries()].sort((a, b) => a[0].localeCompare(b[0]))
+    };
+  }
+
+  function updateRegions() {
+    const allPlans = getCollection('payment_plans');
+    const filtered = getFilteredPlans(allPlans);
+    const { vendorRows, dueDateEntries } = computeVendorAndCalendar(filtered);
+
+    const validIds = new Set(allPlans.map((p) => p.id));
+    for (const id of [...viewState.selectedIds]) {
+      if (!validIds.has(id)) viewState.selectedIds.delete(id);
+    }
+
+    // Strict integer-cents audit calculation
+    const sumByStatus = { draft: 0, submitted: 0, verified: 0, paid: 0 };
+    let grandCents = 0;
+    for (const p of filtered) {
+      const cents = Math.round((Number(p.amount) || 0) * 100);
+      grandCents += cents;
+      if (p.status in sumByStatus) sumByStatus[p.status] += cents;
+    }
+    const bucketCheckCents = sumByStatus.draft + sumByStatus.submitted + sumByStatus.verified + sumByStatus.paid;
+    const grandTotal = grandCents / 100;
+    const internalCrossCheckOK = grandCents === bucketCheckCents;
+
+    const controlParsed = viewState.controlTotalInput.trim() ? parseCleanNumber(viewState.controlTotalInput) : NaN;
+    const hasControlSum = !Number.isNaN(controlParsed);
+    const controlDiff = hasControlSum ? (grandTotal - controlParsed) : 0;
+
+    container.querySelector('#ppAuditMetricsRegion').innerHTML = `
+      <div class="audit-metric">
+        <span class="audit-metric-label">Draft</span>
+        <span class="audit-metric-val">${formatRupiah(sumByStatus.draft / 100)}</span>
+      </div>
+      <div class="audit-metric">
+        <span class="audit-metric-label">Submitted</span>
+        <span class="audit-metric-val text-warning">${formatRupiah(sumByStatus.submitted / 100)}</span>
+      </div>
+      <div class="audit-metric">
+        <span class="audit-metric-label">Verified (Siap Bayar)</span>
+        <span class="audit-metric-val" style="color:var(--brand-accent);">${formatRupiah(sumByStatus.verified / 100)}</span>
+      </div>
+      <div class="audit-metric">
+        <span class="audit-metric-label">Paid (Lunas)</span>
+        <span class="audit-metric-val text-success">${formatRupiah(sumByStatus.paid / 100)}</span>
+      </div>
+      <div class="audit-metric">
+        <span class="audit-metric-label">Total Audit (${filtered.length} Item)</span>
+        <span class="audit-metric-val">${formatRupiah(grandTotal)}</span>
+      </div>
+    `;
+
+    container.querySelector('#ppControlBadge').innerHTML = hasControlSum
+      ? (Math.abs(controlDiff) < 0.01
+        ? `<span class="badge badge-success">COCOK (Selisih Rp 0)</span>`
+        : `<span class="badge badge-danger tabular-nums">SELISIH ${formatRupiah(controlDiff)}</span>`)
+      : `<span class="badge ${internalCrossCheckOK ? 'badge-success' : 'badge-danger'}">${internalCrossCheckOK ? 'Audit Sum Balanced' : 'Mismatch!'}</span>`;
+
+    // Tabs
+    const tabBar = container.querySelector('#ppTabBar');
+    tabBar.innerHTML = `
+      <button class="tab-btn ${viewState.activeTab === 'list' ? 'active' : ''}" data-pp-tab="list">Daftar Payment Plan (${filtered.length})</button>
+      <button class="tab-btn ${viewState.activeTab === 'vendor' ? 'active' : ''}" data-pp-tab="vendor">Rekap per Vendor (${vendorRows.length})</button>
+      <button class="tab-btn ${viewState.activeTab === 'calendar' ? 'active' : ''}" data-pp-tab="calendar">Jadwal Jatuh Tempo (${dueDateEntries.length} Tgl)</button>
+    `;
+    tabBar.querySelectorAll('[data-pp-tab]').forEach((b) => {
+      b.addEventListener('click', () => {
+        viewState.activeTab = b.dataset.ppTab;
+        updateRegions();
+      });
+    });
+
+    // Bulk Bar with live Selected Amount Calculator
+    const bulkEl = container.querySelector('#ppBulkRegion');
+    if (viewState.activeTab === 'list' && viewState.selectedIds.size > 0) {
+      const selectedPlans = allPlans.filter((p) => viewState.selectedIds.has(p.id));
+      const selectedSum = selectedPlans.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+      bulkEl.innerHTML = `
+        <div class="bulk-bar no-print">
+          <div class="tabular-nums">
+            <strong>${selectedPlans.length}</strong> tagihan dipilih · Total Batch: <strong>${formatRupiah(selectedSum)}</strong>
+          </div>
+          <div class="bulk-bar-actions">
+            <button type="button" class="btn btn-secondary btn-xs" data-pp-bulk-st="submitted">Set Submitted</button>
+            <button type="button" class="btn btn-accent btn-xs" data-pp-bulk-st="verified">Set Verified</button>
+            <button type="button" class="btn btn-success btn-xs" data-pp-bulk-st="paid">Set Paid</button>
+            <button type="button" class="btn btn-secondary btn-xs" id="ppBulkSlipBtn">Cetak Batch</button>
+            <button type="button" class="btn btn-secondary btn-xs" id="ppBulkTsvBtn">Salin TSV Batch</button>
+            <button type="button" class="btn btn-danger btn-xs" id="ppBulkDelBtn">Hapus</button>
+            <button type="button" class="btn btn-ghost btn-xs" id="ppBulkClearBtn">Batal</button>
+          </div>
+        </div>
+      `;
+    } else {
+      bulkEl.innerHTML = '';
+    }
+
+    const tableRegion = container.querySelector('#ppTableRegion');
+
+    if (viewState.activeTab === 'list') {
+      const paged = paginateItems(filtered, viewState.page, viewState.pageSize);
+      viewState.page = paged.page;
+      const allPageSelected = paged.items.length > 0 && paged.items.every((p) => viewState.selectedIds.has(p.id));
+
+      tableRegion.innerHTML = `
         <div class="table-wrap">
           <table class="data-table">
             <thead>
               <tr>
-                <th>Kode PP</th>
-                <th>Unit</th>
-                <th>Vendor &amp; Deskripsi</th>
-                <th class="text-right">Nominal (Rp)</th>
-                <th>Jatuh Tempo</th>
-                <th>Status</th>
+                <th class="col-check"><input type="checkbox" class="row-check" id="ppSelectAllPage" ${allPageSelected ? 'checked' : ''} aria-label="Pilih semua di halaman ini" /></th>
+                ${renderSortTh('Kode PP', 'plan_code', viewState.sort)}
+                ${renderSortTh('Unit', 'unit', viewState.sort)}
+                ${renderSortTh('Vendor & Deskripsi', 'vendor_name', viewState.sort)}
+                ${renderSortTh('Nominal (Rp)', 'amount', viewState.sort, { align: 'right' })}
+                ${renderSortTh('Jatuh Tempo', 'due_date', viewState.sort)}
+                ${renderSortTh('Status', 'status', viewState.sort)}
                 <th class="text-right col-actions">Aksi &amp; Workflow</th>
               </tr>
             </thead>
             <tbody>
-              ${filtered.length === 0
-                ? `<tr><td colspan="7"><div class="empty-state"><h3>Belum ada pengajuan Payment Plan</h3>Tambah pengajuan baru atau impor dari file Excel rekap vendor.</div></td></tr>`
-                : filtered.map((p) => {
+              ${paged.items.length === 0
+                ? `<tr><td colspan="8"><div class="empty-state"><h3>Belum ada pengajuan Payment Plan</h3>Tambah pengajuan baru atau impor dari file Excel rekap vendor.</div></td></tr>`
+                : paged.items.map((p) => {
                     const st = PP_STATUS[p.status] || PP_STATUS.draft;
                     const diff = daysUntil(p.due_date);
                     let dueTag = '';
@@ -347,9 +455,10 @@ export function renderPaymentPlan(container, ctx) {
                       if (diff < 0) dueTag = `<span class="badge badge-danger" style="margin-top:3px;">Lewat ${Math.abs(diff)} hr</span>`;
                       else if (diff <= 5) dueTag = `<span class="badge badge-warning" style="margin-top:3px;">H-${diff}</span>`;
                     }
-                    const canAdvance = st.next && (!st.requiresApprover || approver);
+                    const checked = viewState.selectedIds.has(p.id);
                     return `
-                      <tr>
+                      <tr class="${checked ? 'row-selected' : ''}">
+                        <td class="col-check"><input type="checkbox" class="row-check" data-pp-check="${esc(p.id)}" ${checked ? 'checked' : ''} aria-label="Pilih ${esc(p.plan_code)}" /></td>
                         <td class="mono fw-700" style="white-space:nowrap;">${esc(p.plan_code)}</td>
                         <td title="${esc(getUnitLabel(p.unit_id))}"><span class="fw-600">${esc(getUnitShort(p.unit_id))}</span></td>
                         <td>
@@ -365,7 +474,8 @@ export function renderPaymentPlan(container, ctx) {
                         <td><span class="badge ${st.cls}">${st.label}</span></td>
                         <td class="col-actions">
                           <div class="row-actions">
-                            ${st.next ? `<button class="btn ${canAdvance ? 'btn-accent' : 'btn-secondary'} btn-xs" data-advance="${esc(p.id)}" ${canAdvance ? '' : 'title="Ganti peran ke Admin/Superintendent untuk menyetujui"'}>${esc(st.nextLabel)}</button>` : ''}
+                            ${st.next ? `<button class="btn btn-accent btn-xs" data-advance="${esc(p.id)}">${esc(st.nextLabel)}</button>` : ''}
+                            <button class="btn btn-ghost btn-xs" data-dup="${esc(p.id)}" title="Duplikat untuk tagihan periode berikutnya">Duplikat</button>
                             <button class="btn btn-ghost btn-xs" data-edit="${esc(p.id)}">Edit</button>
                             <button class="btn btn-ghost btn-xs text-danger" data-del="${esc(p.id)}">Hapus</button>
                           </div>
@@ -377,14 +487,115 @@ export function renderPaymentPlan(container, ctx) {
             </tbody>
             <tfoot>
               <tr>
-                <td colspan="3">TOTAL PAYMENT PLAN (${filtered.length} pengajuan)</td>
+                <td colspan="4">TOTAL PAYMENT PLAN (${filtered.length} pengajuan)</td>
                 <td class="text-right tabular-nums">${formatRupiah(grandTotal)}</td>
                 <td colspan="3"></td>
               </tr>
             </tfoot>
           </table>
         </div>
-      ` : activeTab === 'vendor' ? `
+        ${renderPaginationBar(paged, viewState.pageSize)}
+      `;
+
+      bindSortHeaders(tableRegion, viewState.sort, updateRegions);
+      bindPaginationBar(tableRegion, viewState, updateRegions);
+
+      tableRegion.querySelector('#ppSelectAllPage')?.addEventListener('change', (e) => {
+        paged.items.forEach((p) => {
+          if (e.target.checked) viewState.selectedIds.add(p.id);
+          else viewState.selectedIds.delete(p.id);
+        });
+        updateRegions();
+      });
+      tableRegion.querySelectorAll('[data-pp-check]').forEach((chk) => {
+        chk.addEventListener('change', () => {
+          if (chk.checked) viewState.selectedIds.add(chk.dataset.ppCheck);
+          else viewState.selectedIds.delete(chk.dataset.ppCheck);
+          updateRegions();
+        });
+      });
+
+      // Bulk bar listeners
+      bulkEl.querySelectorAll('[data-pp-bulk-st]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const nextSt = btn.dataset.ppBulkSt;
+          const n = bulkUpdateRecords('payment_plans', [...viewState.selectedIds], { status: nextSt }, {
+            logSummary: `Ubah status massal ${viewState.selectedIds.size} Payment Plan -> ${nextSt.toUpperCase()}`
+          });
+          viewState.selectedIds.clear();
+          ctx.showToast(`${n} Payment Plan diperbarui ke ${nextSt.toUpperCase()}.`, 'success');
+          updateRegions();
+        });
+      });
+      bulkEl.querySelector('#ppBulkSlipBtn')?.addEventListener('click', () => {
+        const sel = filtered.filter((p) => viewState.selectedIds.has(p.id));
+        openBatchPrintPreview(sel, ctx);
+      });
+      bulkEl.querySelector('#ppBulkTsvBtn')?.addEventListener('click', async () => {
+        const sel = filtered.filter((p) => viewState.selectedIds.has(p.id));
+        const selTotal = sel.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+        const headers = ['Kode Pengajuan', 'Unit Bisnis', 'Vendor / Penerima', 'Deskripsi', 'Nominal (Rp)', 'Jatuh Tempo', 'Status', 'Catatan'];
+        const rows = sel.map((p) => [p.plan_code, getUnitLabel(p.unit_id), p.vendor_name, p.description, p.amount, p.due_date, p.status, p.notes || '']);
+        const ok = await copyToClipboard(buildTSV(headers, rows));
+        ctx.showToast(ok ? `${sel.length} baris terpilih disalin ke TSV (Total: ${formatRupiah(selTotal)}).` : 'Gagal menyalin.', ok ? 'success' : 'danger');
+      });
+      bulkEl.querySelector('#ppBulkDelBtn')?.addEventListener('click', () => {
+        const ids = [...viewState.selectedIds];
+        confirmAction(ctx, {
+          title: 'Hapus Payment Plan Terpilih',
+          message: `Hapus ${ids.length} pengajuan Payment Plan terpilih?`,
+          confirmLabel: `Hapus ${ids.length} Item`,
+          onConfirm: () => {
+            viewState.selectedIds.clear();
+            ctx.deleteWithUndo('payment_plans', ids, `${ids.length} Payment Plan`);
+          }
+        });
+      });
+      bulkEl.querySelector('#ppBulkClearBtn')?.addEventListener('click', () => {
+        viewState.selectedIds.clear();
+        updateRegions();
+      });
+
+      // Row listeners
+      tableRegion.querySelectorAll('[data-advance]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const target = allPlans.find((x) => x.id === b.dataset.advance);
+          if (!target) return;
+          const st = PP_STATUS[target.status];
+          if (!st || !st.next) return;
+          upsertRecord('payment_plans', { ...target, status: st.next }, {
+            logSummary: `Ubah status Payment Plan ${target.plan_code} (${target.vendor_name}) -> ${st.next.toUpperCase()} (${formatRupiah(target.amount)})`
+          });
+          ctx.showToast(`Status ${target.plan_code} diperbarui menjadi ${st.next.toUpperCase()}.`, 'success');
+          updateRegions();
+        });
+      });
+      tableRegion.querySelectorAll('[data-dup]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const target = allPlans.find((x) => x.id === b.dataset.dup);
+          if (target) openPaymentModal(target, ctx, { isDuplicate: true });
+        });
+      });
+      tableRegion.querySelectorAll('[data-edit]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const target = allPlans.find((x) => x.id === b.dataset.edit);
+          if (target) openPaymentModal(target, ctx);
+        });
+      });
+      tableRegion.querySelectorAll('[data-del]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const target = allPlans.find((x) => x.id === b.dataset.del);
+          if (!target) return;
+          confirmAction(ctx, {
+            title: 'Hapus Payment Plan',
+            message: `Hapus pengajuan "${target.plan_code} — ${target.vendor_name}" (${formatRupiah(target.amount)})?`,
+            confirmLabel: 'Hapus Pengajuan',
+            onConfirm: () => ctx.deleteWithUndo('payment_plans', [target.id], `Payment Plan ${target.plan_code}`)
+          });
+        });
+      });
+    } else if (viewState.activeTab === 'vendor') {
+      tableRegion.innerHTML = `
         <div class="table-wrap">
           <table class="data-table">
             <thead>
@@ -418,7 +629,9 @@ export function renderPaymentPlan(container, ctx) {
             </tfoot>
           </table>
         </div>
-      ` : `
+      `;
+    } else {
+      tableRegion.innerHTML = `
         <div class="panel-body">
           <div class="due-calendar-grid">
             ${dueDateEntries.map(([dateKey, items]) => {
@@ -451,108 +664,78 @@ export function renderPaymentPlan(container, ctx) {
             }).join('')}
           </div>
         </div>
-      `}
-    </section>
-  `;
+      `;
+    }
+  }
 
-  // Wire listeners
-  container.querySelectorAll('[data-pp-tab]').forEach((b) => {
-    b.addEventListener('click', () => { activeTab = b.dataset.ppTab; renderPaymentPlan(container, ctx); });
-  });
+  // Static listeners (never destroy input focus!)
   container.querySelector('#ppSearch')?.addEventListener('input', (e) => {
-    searchQ = e.target.value;
-    renderPaymentPlan(container, ctx);
-    const el = container.querySelector('#ppSearch');
-    if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+    viewState.searchQ = e.target.value;
+    viewState.page = 1;
+    updateRegions();
   });
   container.querySelector('#ppControlTotal')?.addEventListener('input', (e) => {
-    controlTotalInput = e.target.value;
-    renderPaymentPlan(container, ctx);
-    const el = container.querySelector('#ppControlTotal');
-    if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+    viewState.controlTotalInput = e.target.value;
+    updateRegions();
   });
-  container.querySelector('#ppFilterUnit')?.addEventListener('change', (e) => { filterUnit = e.target.value; renderPaymentPlan(container, ctx); });
-  container.querySelector('#ppFilterStatus')?.addEventListener('change', (e) => { filterStatus = e.target.value; renderPaymentPlan(container, ctx); });
+  container.querySelector('#ppFilterUnit')?.addEventListener('change', (e) => {
+    viewState.filterUnit = e.target.value;
+    viewState.page = 1;
+    updateRegions();
+  });
+  container.querySelector('#ppFilterStatus')?.addEventListener('change', (e) => {
+    viewState.filterStatus = e.target.value;
+    viewState.page = 1;
+    updateRegions();
+  });
 
   container.querySelector('#ppAddBtn')?.addEventListener('click', () => openPaymentModal(null, ctx));
-  container.querySelector('#ppPrintBtn')?.addEventListener('click', () => window.print());
-  container.querySelector('#ppAuditBtn')?.addEventListener('click', () => openAnomalyAuditModal(filtered, ctx));
+  container.querySelector('#ppAuditBtn')?.addEventListener('click', () => openAnomalyAuditModal(getFilteredPlans(getCollection('payment_plans')), ctx));
+  container.querySelector('#ppSlipBtn')?.addEventListener('click', () => openBatchPrintPreview(getFilteredPlans(getCollection('payment_plans')), ctx));
   container.querySelector('#ppImportBtn')?.addEventListener('click', () => {
     ctx.openDataLoader('payment_plans', () => ctx.rerender());
   });
 
-  const doCopyTsv = async () => {
-    let tsv = '';
-    if (activeTab === 'vendor') {
-      tsv = buildTSV(
-        ['Vendor', 'Jumlah Tagihan', 'Belum Lunas (Rp)', 'Paid (Rp)', 'Total (Rp)'],
-        vendorRows.map((v) => [v.vendor, v.count, v.unpaid, v.paid, v.total])
-      );
-    } else {
-      const exp = buildRowsForExport();
-      tsv = buildTSV(exp.headers, exp.rows);
-    }
-    const ok = await copyToClipboard(tsv);
-    ctx.showToast(ok ? `${filtered.length} baris Payment Plan disalin sebagai TSV (Total: ${formatRupiah(grandTotal)}).` : 'Gagal menyalin TSV.', ok ? 'success' : 'danger');
-  };
+  const buildRowsForExport = (plans) => ({
+    headers: ['Kode Pengajuan', 'Unit Bisnis', 'Vendor / Penerima', 'Deskripsi', 'Nominal (Rp)', 'Jatuh Tempo', 'Status', 'PIC Update', 'Catatan'],
+    rows: plans.map((p) => [
+      p.plan_code, getUnitLabel(p.unit_id), p.vendor_name, p.description,
+      p.amount, p.due_date, p.status, p.updated_by || 'Syahrul', p.notes || ''
+    ])
+  });
 
   container.querySelector('#ppCopyTsvBtn')?.addEventListener('click', () => {
+    const filtered = getFilteredPlans(getCollection('payment_plans'));
+    const grandTotal = filtered.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+    const doCopy = async () => {
+      let tsv = '';
+      if (viewState.activeTab === 'vendor') {
+        const { vendorRows } = computeVendorAndCalendar(filtered);
+        tsv = buildTSV(['Vendor', 'Jumlah Tagihan', 'Belum Lunas (Rp)', 'Paid (Rp)', 'Total (Rp)'], vendorRows.map((v) => [v.vendor, v.count, v.unpaid, v.paid, v.total]));
+      } else {
+        const exp = buildRowsForExport(filtered);
+        tsv = buildTSV(exp.headers, exp.rows);
+      }
+      const ok = await copyToClipboard(tsv);
+      ctx.showToast(ok ? `${filtered.length} baris Payment Plan disalin sebagai TSV (Total: ${formatRupiah(grandTotal)}).` : 'Gagal menyalin TSV.', ok ? 'success' : 'danger');
+    };
     const anom = checkPaymentPlanAnomalies(filtered);
-    if (anom.errorCount > 0) {
-      openAnomalyAuditModal(filtered, ctx, doCopyTsv);
-    } else {
-      doCopyTsv();
-    }
+    if (anom.errorCount > 0) openAnomalyAuditModal(filtered, ctx, doCopy);
+    else doCopy();
   });
 
   container.querySelector('#ppCsvBtn')?.addEventListener('click', () => {
+    const filtered = getFilteredPlans(getCollection('payment_plans'));
+    const grandTotal = filtered.reduce((s, p) => s + (Number(p.amount) || 0), 0);
     const doCsv = () => {
-      const exp = buildRowsForExport();
+      const exp = buildRowsForExport(filtered);
       downloadFile(`jg-ga-payment-plan-${todayISO()}.csv`, buildCSV(exp.headers, exp.rows), 'text/csv;charset=utf-8');
       ctx.showToast(`File CSV Payment Plan diunduh (Total: ${formatRupiah(grandTotal)}).`, 'success');
     };
     const anom = checkPaymentPlanAnomalies(filtered);
-    if (anom.errorCount > 0) {
-      openAnomalyAuditModal(filtered, ctx, doCsv);
-    } else {
-      doCsv();
-    }
+    if (anom.errorCount > 0) openAnomalyAuditModal(filtered, ctx, doCsv);
+    else doCsv();
   });
 
-  // Explicit Lifecycle Transition
-  container.querySelectorAll('[data-advance]').forEach((b) => {
-    b.addEventListener('click', () => {
-      const target = allPlans.find((x) => x.id === b.dataset.advance);
-      if (!target) return;
-      const st = PP_STATUS[target.status];
-      if (!st || !st.next) return;
-      if (st.requiresApprover && !canApproveOrVerify()) {
-        ctx.showToast('Aksi Verifikasi / Pelunasan hanya diizinkan untuk Admin (Syahrul) atau Superintendent (Agil Megiansah).', 'warning');
-        return;
-      }
-      upsertRecord('payment_plans', { ...target, status: st.next }, {
-        logSummary: `Ubah status Payment Plan ${target.plan_code} (${target.vendor_name}) -> ${st.next.toUpperCase()} (${formatRupiah(target.amount)})`
-      });
-      ctx.showToast(`Status ${target.plan_code} diperbarui menjadi ${st.next.toUpperCase()}.`, 'success');
-      ctx.rerender();
-    });
-  });
-
-  container.querySelectorAll('[data-edit]').forEach((b) => {
-    b.addEventListener('click', () => {
-      const target = allPlans.find((x) => x.id === b.dataset.edit);
-      if (target) openPaymentModal(target, ctx);
-    });
-  });
-
-  container.querySelectorAll('[data-del]').forEach((b) => {
-    b.addEventListener('click', () => {
-      const target = allPlans.find((x) => x.id === b.dataset.del);
-      if (target && confirm(`Hapus Payment Plan "${target.plan_code}"?`)) {
-        deleteRecord('payment_plans', target.id, { logSummary: `Hapus Payment Plan ${target.plan_code}` });
-        ctx.showToast(`Payment Plan ${target.plan_code} dihapus.`, 'warning');
-        ctx.rerender();
-      }
-    });
-  });
+  updateRegions();
 }

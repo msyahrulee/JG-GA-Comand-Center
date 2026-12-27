@@ -1,6 +1,6 @@
 /**
  * JG-GA Holding Command Center — Module 6: Settings, Master Data (27 Units + 8 Private Depts),
- * Supabase Sync Console, Full JSON Backup/Restore & Unified Export All.
+ * Supabase Sync Console, Full JSON Backup/Restore, Clean Start Mode & Unified Export All (v2.0).
  */
 
 import {
@@ -12,13 +12,13 @@ import {
 import {
   getCollection,
   upsertRecord,
-  deleteRecord,
   getUnitLabel,
   getSyncQueue,
   getLastSyncAt,
   getLastBackupAt,
   exportFullBackupJSON,
   restoreFullBackupJSON,
+  clearSampleDataKeepUnits,
   resetToDemoData,
   getBackupFilename
 } from '../storage.js';
@@ -36,10 +36,38 @@ import {
   copyToClipboard,
   downloadFile
 } from '../utils/format.js';
+import {
+  sortItems,
+  renderSortTh,
+  bindSortHeaders,
+  confirmAction
+} from '../utils/ui.js';
 
-let activeTab = 'units'; // 'units' | 'supabase' | 'backup'
-let unitSearch = '';
-let unitCategoryFilter = 'all';
+const viewState = {
+  activeTab: 'units', // 'units' | 'supabase' | 'backup'
+  unitSearch: '',
+  unitCategoryFilter: 'all',
+  sort: { key: 'code', dir: 'asc' }
+};
+
+function getFilteredUnits(units) {
+  const q = viewState.unitSearch.trim().toLowerCase();
+  const filtered = units.filter((u) => {
+    if (viewState.unitCategoryFilter !== 'all' && u.category !== viewState.unitCategoryFilter) return false;
+    if (q) {
+      const hay = `${u.code} ${u.name} ${u.category}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  return sortItems(filtered, viewState.sort.key, viewState.sort.dir, {
+    code: (u) => u.code || '',
+    name: (u) => u.name || '',
+    category: (u) => u.category || '',
+    status: (u) => (u.is_active !== false ? '1' : '0')
+  });
+}
 
 function openUnitModal(existing, ctx) {
   const isEdit = Boolean(existing);
@@ -49,21 +77,21 @@ function openUnitModal(existing, ctx) {
     bodyHtml: `
       <form id="unitForm" class="form-grid">
         <div class="form-group">
-          <label class="form-label">Kode Unit <span class="req">*</span></label>
+          <label class="form-label" for="uCode">Kode Unit <span class="req">*</span></label>
           <input type="text" id="uCode" class="input mono fw-600" value="${esc(existing?.code || '')}" placeholder="Contoh: JGH / JB / PRV-GRD" required />
         </div>
         <div class="form-group">
-          <label class="form-label">Kategori / Sektor <span class="req">*</span></label>
+          <label class="form-label" for="uCat">Kategori / Sektor <span class="req">*</span></label>
           <select id="uCat" class="select" required>
             ${UNIT_CATEGORIES.map((c) => `<option value="${esc(c)}" ${existing?.category === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
           </select>
         </div>
         <div class="form-group full">
-          <label class="form-label">Nama Resmi Entitas / Departemen <span class="req">*</span></label>
+          <label class="form-label" for="uName">Nama Resmi Entitas / Departemen <span class="req">*</span></label>
           <input type="text" id="uName" class="input" value="${esc(existing?.name || '')}" placeholder="Contoh: PT Jhonlin Baratama" required />
         </div>
         <div class="form-group">
-          <label class="form-label">Status</label>
+          <label class="form-label" for="uActive">Status</label>
           <select id="uActive" class="select">
             <option value="true" ${existing?.is_active !== false ? 'selected' : ''}>Aktif</option>
             <option value="false" ${existing?.is_active === false ? 'selected' : ''}>Nonaktif</option>
@@ -105,7 +133,7 @@ function openUnitModal(existing, ctx) {
 }
 
 /**
- * Unified "Export All to Excel (.xlsx) / TSV" across all 5 operational tables.
+ * Unified "Export All to Excel (.xlsx) / TSV" across all 6 collections.
  */
 function exportAllModules(ctx) {
   const units = getCollection('units');
@@ -113,6 +141,7 @@ function exportAllModules(ctx) {
   const fleet = getCollection('fleet');
   const plans = getCollection('payment_plans');
   const opname = getCollection('stock_opname');
+  const tasks = getCollection('tasks');
 
   if (typeof window.XLSX !== 'undefined') {
     const wb = window.XLSX.utils.book_new();
@@ -136,6 +165,10 @@ function exportAllModules(ctx) {
       {
         name: 'Stock_Opname',
         rows: opname.map((o) => ({ Lokasi: o.location, Kode: o.item_code, Barang: o.item_name, Kategori: o.category, Sistem: o.system_qty, Fisik: o.physical_qty, Delta: Number(o.physical_qty) - Number(o.system_qty), Satuan: o.unit_measure, Status: o.status }))
+      },
+      {
+        name: 'Tindak_Lanjut_GA',
+        rows: tasks.map((t) => ({ Judul: t.title, Prioritas: t.priority, Target: t.due_date, Referensi: t.linked_ref, Unit: getUnitLabel(t.unit_id), Status: t.status }))
       }
     ];
 
@@ -144,9 +177,8 @@ function exportAllModules(ctx) {
       window.XLSX.utils.book_append_sheet(wb, ws, s.name);
     }
     window.XLSX.writeFile(wb, `JG-GA-Command-Center-All-${todayISO()}.xlsx`);
-    ctx.showToast('Workbook Excel multi-sheet (5 modul) berhasil diunduh!', 'success');
+    ctx.showToast('Workbook Excel multi-sheet (6 modul) berhasil diunduh!', 'success');
   } else {
-    // Graceful offline fallback: download unified TSV report
     const sections = [
       '=== PAYMENT PLAN ===\n' + buildTSV(['Kode', 'Unit', 'Vendor', 'Nominal', 'Jatuh Tempo', 'Status'], plans.map((p) => [p.plan_code, getUnitLabel(p.unit_id), p.vendor_name, p.amount, p.due_date, p.status])),
       '=== RENTAL FLEET ===\n' + buildTSV(['Nopol', 'Unit', 'Model', 'Vendor', 'Driver', 'Akhir Kontrak', 'Biaya'], fleet.map((f) => [f.plate_number, getUnitLabel(f.unit_id), f.vehicle_model, f.vendor_name, f.driver_name, f.contract_end, f.monthly_cost])),
@@ -160,15 +192,6 @@ function exportAllModules(ctx) {
 
 export function renderSettings(container, ctx) {
   const units = getCollection('units');
-  const filteredUnits = units.filter((u) => {
-    if (unitCategoryFilter !== 'all' && u.category !== unitCategoryFilter) return false;
-    if (unitSearch) {
-      const hay = `${u.code} ${u.name} ${u.category}`.toLowerCase();
-      if (!hay.includes(unitSearch.toLowerCase())) return false;
-    }
-    return true;
-  });
-
   const cfg = getSupabaseConfig();
   const configured = isSupabaseConfigured();
   const syncQueue = getSyncQueue();
@@ -181,8 +204,8 @@ export function renderSettings(container, ctx) {
   container.innerHTML = `
     <div class="page-header">
       <div class="page-title-group">
-        <h1>Master Data, Sinkronisasi Supabase &amp; Backup Sistem</h1>
-        <p class="page-subtitle">Kelola ${businessUnitCount} unit bisnis + ${privateDeptCount} departemen privat, koneksi cloud Supabase (<code>jg_ga_*</code>), serta cadangan lokal JSON/Excel.</p>
+        <h1>Master Data, Sinkronisasi Supabase &amp; Pemeliharaan Sistem</h1>
+        <p class="page-subtitle">Kelola ${businessUnitCount} unit bisnis + ${privateDeptCount} departemen privat, sinkronisasi cloud Supabase (<code>jg_ga_*</code>), serta cadangan lokal JSON/Excel.</p>
       </div>
       <div class="page-actions">
         <button class="btn btn-accent btn-sm" id="setExportAllBtn">Ekspor Semua ke Excel / TSV</button>
@@ -191,17 +214,17 @@ export function renderSettings(container, ctx) {
 
     <section class="panel">
       <div class="tab-bar">
-        <button class="tab-btn ${activeTab === 'units' ? 'active' : ''}" data-set-tab="units">Master Unit Bisnis (${units.length})</button>
-        <button class="tab-btn ${activeTab === 'supabase' ? 'active' : ''}" data-set-tab="supabase">Supabase &amp; Sync Console (${syncQueue.length} Antrean)</button>
-        <button class="tab-btn ${activeTab === 'backup' ? 'active' : ''}" data-set-tab="backup">Backup / Restore JSON &amp; Pemeliharaan</button>
+        <button class="tab-btn ${viewState.activeTab === 'units' ? 'active' : ''}" data-set-tab="units">Master Unit Bisnis (${units.length})</button>
+        <button class="tab-btn ${viewState.activeTab === 'supabase' ? 'active' : ''}" data-set-tab="supabase">Supabase &amp; Sync Console (${syncQueue.length} Antrean)</button>
+        <button class="tab-btn ${viewState.activeTab === 'backup' ? 'active' : ''}" data-set-tab="backup">Backup JSON &amp; Mode Kerja Nyata</button>
       </div>
 
-      ${activeTab === 'units' ? `
+      ${viewState.activeTab === 'units' ? `
         <div class="filter-bar">
-          <input type="search" id="uSearch" class="input input-sm search-input" placeholder="Cari kode atau nama PT / departemen..." value="${esc(unitSearch)}" />
-          <select id="uCatFilter" class="select select-sm">
+          <input type="search" id="uSearch" class="input input-sm search-input" placeholder="Cari kode atau nama PT / departemen..." value="${esc(viewState.unitSearch)}" aria-label="Cari unit bisnis" />
+          <select id="uCatFilter" class="select select-sm" aria-label="Filter Kategori Unit">
             <option value="all">Semua Kategori</option>
-            ${UNIT_CATEGORIES.map((c) => `<option value="${esc(c)}" ${unitCategoryFilter === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+            ${UNIT_CATEGORIES.map((c) => `<option value="${esc(c)}" ${viewState.unitCategoryFilter === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
           </select>
           <div style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;">
             <button class="btn btn-secondary btn-sm" id="uImportBtn">Impor Excel / CSV</button>
@@ -209,38 +232,8 @@ export function renderSettings(container, ctx) {
             <button class="btn btn-primary btn-sm" id="uAddBtn">+ Tambah Unit</button>
           </div>
         </div>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Kode</th>
-                <th>Nama Unit Bisnis / Departemen</th>
-                <th>Kategori / Sektor</th>
-                <th>Status</th>
-                <th>Diperbarui</th>
-                <th class="text-right col-actions">Aksi</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${filteredUnits.map((u) => `
-                <tr>
-                  <td class="mono fw-700">${esc(u.code)}</td>
-                  <td class="fw-600">${esc(u.name)}</td>
-                  <td><span class="badge ${u.category === 'Private Department' ? 'badge-info' : 'badge-neutral'} badge-no-dot">${esc(u.category)}</span></td>
-                  <td><span class="badge ${u.is_active !== false ? 'badge-success' : 'badge-neutral'}">${u.is_active !== false ? 'Aktif' : 'Nonaktif'}</span></td>
-                  <td class="text-muted" style="font-size:12px;">${esc(u.updated_by || '—')}</td>
-                  <td class="col-actions">
-                    <div class="row-actions">
-                      <button class="btn btn-ghost btn-xs" data-u-edit="${esc(u.id)}">Edit</button>
-                      <button class="btn btn-ghost btn-xs text-danger" data-u-del="${esc(u.id)}">Hapus</button>
-                    </div>
-                  </td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>
-        </div>
-      ` : activeTab === 'supabase' ? `
+        <div id="uTableRegion"></div>
+      ` : viewState.activeTab === 'supabase' ? `
         <div class="panel-body">
           <div class="alert-box info">
             <div>
@@ -253,11 +246,11 @@ export function renderSettings(container, ctx) {
           <div class="grid-2" style="margin-top:16px;">
             <form id="sbConfigForm" style="display:flex;flex-direction:column;gap:14px;">
               <div class="form-group">
-                <label class="form-label">Supabase Project URL <span class="text-muted">(Sumber aktif: ${esc(cfg.sourceUrl)})</span></label>
+                <label class="form-label" for="sbUrl">Supabase Project URL <span class="text-muted">(Sumber aktif: ${esc(cfg.sourceUrl)})</span></label>
                 <input type="url" id="sbUrl" class="input mono" value="${esc(cfg.url)}" placeholder="https://xxxxx.supabase.co" />
               </div>
               <div class="form-group">
-                <label class="form-label">Publishable / Anon Key <span class="text-muted">(Sumber aktif: ${esc(cfg.sourceKey)})</span></label>
+                <label class="form-label" for="sbKey">Publishable / Anon Key <span class="text-muted">(Sumber aktif: ${esc(cfg.sourceKey)})</span></label>
                 <input type="password" id="sbKey" class="input mono" value="${esc(cfg.anonKey)}" placeholder="eyJhbGciOiJIUzI1NiIsInR5cCI6..." />
                 <span class="form-hint">Biarkan kosong untuk tetap menggunakan nilai default dari <code>js/config.js</code>.</span>
               </div>
@@ -308,11 +301,11 @@ export function renderSettings(container, ctx) {
         </div>
       ` : `
         <div class="panel-body">
-          <div class="grid-2">
+          <div class="grid-2" style="margin-bottom:16px;">
             <div style="padding:18px;border:1px solid var(--border-subtle);border-radius:var(--radius-md);">
               <h3 style="margin:0 0 6px;font-size:15px;">Backup Lengkap JSON (Offline Vault)</h3>
               <p class="text-secondary" style="font-size:13px;margin:0 0 12px;">
-                Unduh seluruh database <code>jg_ga_v1_*</code> (27 unit, surat, armada, servis, payment plan, opname, dan log audit) dalam satu file JSON terenkode UTF-8.
+                Unduh seluruh database lokal Syahrul (35 unit, surat, armada, servis, payment plan, opname, meja kerja, scratchpad, &amp; audit) dalam satu file JSON.
               </p>
               <div style="margin-bottom:12px;font-size:12.5px;">
                 Backup terakhir: <strong>${lastBackup ? `${formatDateTimeID(lastBackup)} (${timeAgoID(lastBackup)})` : 'Belum pernah dilakukan'}</strong>
@@ -329,10 +322,20 @@ export function renderSettings(container, ctx) {
                 Pulihkan seluruh data pada perangkat laptop baru atau setelah pembersihan cache browser.
               </p>
               <input type="file" id="bkRestoreInput" accept=".json" class="input input-sm" style="width:100%;margin-bottom:10px;" />
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                <button type="button" class="btn btn-secondary btn-sm" id="bkRestoreBtn">Pulihkan Data JSON</button>
-                <button type="button" class="btn btn-danger btn-sm" id="bkResetDemoBtn">Reset ke Data Awal</button>
-              </div>
+              <button type="button" class="btn btn-secondary btn-sm" id="bkRestoreBtn">Pulihkan Data JSON</button>
+            </div>
+          </div>
+
+          <div style="padding:18px;border:1px solid var(--border-subtle);border-radius:var(--radius-md);background:var(--bg-surface-subtle);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;">
+            <div style="max-width:680px;">
+              <h3 style="margin:0 0 4px;font-size:14.5px;">Mode Kerja Nyata vs Data Contoh</h3>
+              <p class="text-secondary" style="font-size:12.5px;margin:0;">
+                Gunakan <strong>Mulai Kerja Nyata</strong> untuk mengosongkan seluruh surat/armada/tagihan/opname contoh sambil <strong>tetap mempertahankan 35 Master Unit Bisnis &amp; Departemen</strong> agar siap diisi data asli Anda.
+              </p>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-accent btn-sm" id="bkCleanStartBtn">Mulai Kerja Nyata (Simpan 35 Unit)</button>
+              <button type="button" class="btn btn-danger btn-sm" id="bkResetDemoBtn">Reset ke Data Contoh</button>
             </div>
           </div>
         </div>
@@ -340,46 +343,98 @@ export function renderSettings(container, ctx) {
     </section>
   `;
 
-  // Wire listeners
+  function updateUnitsTableRegion() {
+    const region = container.querySelector('#uTableRegion');
+    if (!region) return;
+    const allUnits = getCollection('units');
+    const filteredUnits = getFilteredUnits(allUnits);
+
+    region.innerHTML = `
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              ${renderSortTh('Kode', 'code', viewState.sort)}
+              ${renderSortTh('Nama Unit Bisnis / Departemen', 'name', viewState.sort)}
+              ${renderSortTh('Kategori / Sektor', 'category', viewState.sort)}
+              ${renderSortTh('Status', 'status', viewState.sort)}
+              <th class="text-right col-actions">Aksi</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${filteredUnits.map((u) => `
+              <tr>
+                <td class="mono fw-700">${esc(u.code)}</td>
+                <td class="fw-600">${esc(u.name)}</td>
+                <td><span class="badge ${u.category === 'Private Department' ? 'badge-info' : 'badge-neutral'} badge-no-dot">${esc(u.category)}</span></td>
+                <td><span class="badge ${u.is_active !== false ? 'badge-success' : 'badge-neutral'}">${u.is_active !== false ? 'Aktif' : 'Nonaktif'}</span></td>
+                <td class="col-actions">
+                  <div class="row-actions">
+                    <button class="btn btn-ghost btn-xs" data-u-edit="${esc(u.id)}">Edit</button>
+                    <button class="btn btn-ghost btn-xs text-danger" data-u-del="${esc(u.id)}">Hapus</button>
+                  </div>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+
+    bindSortHeaders(region, viewState.sort, updateUnitsTableRegion);
+
+    region.querySelectorAll('[data-u-edit]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const target = allUnits.find((u) => u.id === b.dataset.uEdit);
+        if (target) openUnitModal(target, ctx);
+      });
+    });
+    region.querySelectorAll('[data-u-del]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const target = allUnits.find((u) => u.id === b.dataset.uDel);
+        if (!target) return;
+        confirmAction(ctx, {
+          title: 'Hapus Master Unit Bisnis',
+          message: `Hapus unit "${target.code} — ${target.name}" dari master data?`,
+          confirmLabel: 'Hapus Unit',
+          onConfirm: () => ctx.deleteWithUndo('units', [target.id], `Unit ${target.code}`)
+        });
+      });
+    });
+  }
+
+  // Wire tabs & export all
   container.querySelectorAll('[data-set-tab]').forEach((b) => {
-    b.addEventListener('click', () => { activeTab = b.dataset.setTab; renderSettings(container, ctx); });
+    b.addEventListener('click', () => {
+      viewState.activeTab = b.dataset.setTab;
+      renderSettings(container, ctx);
+    });
   });
   container.querySelector('#setExportAllBtn')?.addEventListener('click', () => exportAllModules(ctx));
 
-  // Units tab events
-  container.querySelector('#uSearch')?.addEventListener('input', (e) => {
-    unitSearch = e.target.value;
-    renderSettings(container, ctx);
-    const el = container.querySelector('#uSearch');
-    if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
-  });
-  container.querySelector('#uCatFilter')?.addEventListener('change', (e) => { unitCategoryFilter = e.target.value; renderSettings(container, ctx); });
-  container.querySelector('#uAddBtn')?.addEventListener('click', () => openUnitModal(null, ctx));
-  container.querySelector('#uImportBtn')?.addEventListener('click', () => ctx.openDataLoader('units', () => ctx.rerender()));
-  container.querySelector('#uCopyTsvBtn')?.addEventListener('click', async () => {
-    const tsv = buildTSV(
-      ['Kode', 'Nama Entitas', 'Kategori', 'Status'],
-      filteredUnits.map((u) => [u.code, u.name, u.category, u.is_active !== false ? 'Aktif' : 'Nonaktif'])
-    );
-    const ok = await copyToClipboard(tsv);
-    ctx.showToast(ok ? `${filteredUnits.length} unit bisnis disalin sebagai TSV.` : 'Gagal menyalin.', ok ? 'success' : 'danger');
-  });
-  container.querySelectorAll('[data-u-edit]').forEach((b) => {
-    b.addEventListener('click', () => {
-      const target = units.find((u) => u.id === b.dataset.uEdit);
-      if (target) openUnitModal(target, ctx);
+  // Units tab events (zero cursor loss!)
+  if (viewState.activeTab === 'units') {
+    container.querySelector('#uSearch')?.addEventListener('input', (e) => {
+      viewState.unitSearch = e.target.value;
+      updateUnitsTableRegion();
     });
-  });
-  container.querySelectorAll('[data-u-del]').forEach((b) => {
-    b.addEventListener('click', () => {
-      const target = units.find((u) => u.id === b.dataset.uDel);
-      if (target && confirm(`Hapus unit "${target.code} — ${target.name}" dari master data?`)) {
-        deleteRecord('units', target.id, { logSummary: `Hapus unit ${target.code} — ${target.name}` });
-        ctx.showToast(`Unit ${target.code} dihapus.`, 'warning');
-        ctx.rerender();
-      }
+    container.querySelector('#uCatFilter')?.addEventListener('change', (e) => {
+      viewState.unitCategoryFilter = e.target.value;
+      updateUnitsTableRegion();
     });
-  });
+    container.querySelector('#uAddBtn')?.addEventListener('click', () => openUnitModal(null, ctx));
+    container.querySelector('#uImportBtn')?.addEventListener('click', () => ctx.openDataLoader('units', () => ctx.rerender()));
+    container.querySelector('#uCopyTsvBtn')?.addEventListener('click', async () => {
+      const filteredUnits = getFilteredUnits(getCollection('units'));
+      const tsv = buildTSV(
+        ['Kode', 'Nama Entitas', 'Kategori', 'Status'],
+        filteredUnits.map((u) => [u.code, u.name, u.category, u.is_active !== false ? 'Aktif' : 'Nonaktif'])
+      );
+      const ok = await copyToClipboard(tsv);
+      ctx.showToast(ok ? `${filteredUnits.length} unit bisnis disalin sebagai TSV.` : 'Gagal menyalin.', ok ? 'success' : 'danger');
+    });
+    updateUnitsTableRegion();
+  }
 
   // Supabase tab events
   container.querySelector('#sbConfigForm')?.addEventListener('submit', (e) => {
@@ -414,22 +469,29 @@ export function renderSettings(container, ctx) {
     }
   });
 
-  container.querySelector('#sbPullBtn')?.addEventListener('click', async () => {
-    if (!confirm('Pull dari Supabase akan menggantikan data tabel lokal dengan data terbaru di server Supabase. Lanjutkan?')) return;
-    const logEl = document.getElementById('sbSyncLog');
-    if (logEl) logEl.textContent = 'Mengunduh data dari Supabase (jg_ga_*)...';
-    try {
-      const rep = await pullAllFromSupabase();
-      if (logEl) logEl.textContent = rep.map((r) => `✓ ${r.table}: ${r.count} baris dimuat`).join('\n');
-      ctx.showToast('Pull sinkronisasi dari Supabase berhasil!', 'success');
-      ctx.rerender();
-    } catch (err) {
-      if (logEl) logEl.textContent = `✗ ${err.message}`;
-      ctx.showToast(err.message, 'danger');
-    }
+  container.querySelector('#sbPullBtn')?.addEventListener('click', () => {
+    confirmAction(ctx, {
+      title: 'Pull Data dari Supabase',
+      message: 'Pull dari Supabase akan menggantikan data tabel lokal dengan data terbaru di server Supabase. Lanjutkan?',
+      confirmLabel: 'Ya, Pull Sekarang',
+      danger: false,
+      onConfirm: async () => {
+        const logEl = document.getElementById('sbSyncLog');
+        if (logEl) logEl.textContent = 'Mengunduh data dari Supabase (jg_ga_*)...';
+        try {
+          const rep = await pullAllFromSupabase();
+          if (logEl) logEl.textContent = rep.map((r) => `✓ ${r.table}: ${r.count} baris dimuat`).join('\n');
+          ctx.showToast('Pull sinkronisasi dari Supabase berhasil!', 'success');
+          ctx.rerender();
+        } catch (err) {
+          if (logEl) logEl.textContent = `✗ ${err.message}`;
+          ctx.showToast(err.message, 'danger');
+        }
+      }
+    });
   });
 
-  // Backup tab events
+  // Backup & Clean Start tab events
   container.querySelector('#bkDownloadBtn')?.addEventListener('click', () => {
     const json = exportFullBackupJSON();
     downloadFile(getBackupFilename(), json, 'application/json;charset=utf-8');
@@ -444,24 +506,52 @@ export function renderSettings(container, ctx) {
       ctx.showToast('Pilih file backup .json terlebih dahulu.', 'warning');
       return;
     }
-    if (!confirm('Restore JSON akan menimpa data lokal saat ini dengan isi file backup. Lanjutkan?')) return;
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      try {
-        const counts = restoreFullBackupJSON(String(e.target.result || ''));
-        ctx.showToast(`Restore berhasil (${Object.keys(counts).length} koleksi dipulihkan).`, 'success');
-        ctx.rerender();
-      } catch (err) {
-        ctx.showToast(`Gagal restore JSON: ${err.message}`, 'danger');
+    confirmAction(ctx, {
+      title: 'Pulihkan Database dari File JSON',
+      message: `Isi file "${file.name}" akan menggantikan data lokal saat ini. Lanjutkan pemulihan?`,
+      confirmLabel: 'Pulihkan Sekarang',
+      danger: false,
+      onConfirm: () => {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          try {
+            const counts = restoreFullBackupJSON(String(e.target.result || ''));
+            ctx.showToast(`Restore berhasil (${Object.keys(counts).length} koleksi dipulihkan).`, 'success');
+            ctx.rerender();
+          } catch (err) {
+            ctx.showToast(`Gagal restore JSON: ${err.message}`, 'danger');
+          }
+        };
+        reader.readAsText(file, 'UTF-8');
       }
-    };
-    reader.readAsText(file, 'UTF-8');
+    });
+  });
+
+  container.querySelector('#bkCleanStartBtn')?.addEventListener('click', () => {
+    confirmAction(ctx, {
+      title: 'Mulai Kerja Nyata (Bersihkan Data Contoh)',
+      message: 'Seluruh surat, armada, payment plan, stock opname, dan tugas contoh akan dikosongkan, sedangkan 35 Master Unit Bisnis & Departemen tetap dipertahankan. Disarankan unduh Backup JSON terlebih dahulu jika sudah ada data penting. Lanjutkan?',
+      confirmLabel: 'Kosongkan Data Contoh & Mulai',
+      danger: true,
+      onConfirm: () => {
+        clearSampleDataKeepUnits();
+        ctx.showToast('Siap bekerja! Data contoh dikosongkan dan 35 Master Unit Bisnis tetap tersimpan.', 'success');
+        ctx.rerender();
+      }
+    });
   });
 
   container.querySelector('#bkResetDemoBtn')?.addEventListener('click', () => {
-    if (!confirm('Reset seluruh penyimpanan lokal ke data awal (27 Unit Bisnis + 8 Departemen Privat + data contoh)?')) return;
-    resetToDemoData();
-    ctx.showToast('Database lokal dikembalikan ke data awal.', 'info');
-    ctx.rerender();
+    confirmAction(ctx, {
+      title: 'Reset ke Data Contoh Awal',
+      message: 'Kembalikan seluruh database lokal ke data contoh awal (27 Unit Bisnis + 8 Departemen Privat + sampel surat, armada, payment plan, dan opname)?',
+      confirmLabel: 'Reset Data Contoh',
+      danger: true,
+      onConfirm: () => {
+        resetToDemoData();
+        ctx.showToast('Database lokal dikembalikan ke data contoh awal.', 'info');
+        ctx.rerender();
+      }
+    });
   });
 }

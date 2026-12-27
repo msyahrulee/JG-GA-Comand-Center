@@ -1,9 +1,9 @@
 /**
- * JG-GA Holding Command Center — Service Worker
+ * JG-GA Holding Command Center — Service Worker (v2.0.0)
  * Offline-first asset caching with versioned invalidation and in-app update trigger.
  */
 
-const CACHE_VERSION = 'jg-ga-cache-v1.0.0';
+const CACHE_VERSION = 'jg-ga-cache-v2.0.0';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -14,10 +14,12 @@ const CORE_ASSETS = [
   './js/app.js',
   './js/config.js',
   './js/storage.js',
+  './js/data/seed.js',
   './js/sync/supabase-sync.js',
   './js/utils/format.js',
   './js/utils/numbering.js',
   './js/utils/anomaly.js',
+  './js/utils/ui.js',
   './js/importers/data-loader.js',
   './js/pages/dashboard.js',
   './js/pages/documents.js',

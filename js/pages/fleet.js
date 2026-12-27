@@ -1,16 +1,22 @@
 /**
- * JG-GA Holding Command Center — Module 3: Rental Fleet Tracking & Driver Administration
- * Tracks vehicle contracts, vendors, drivers (Dony Krisdiyanto, Kasiran, Agus Sutikno, etc.),
- * monthly cost rollup per business unit, H-30/H-7 expiry alerts, maintenance log, Smart Import & Salin TSV.
+ * JG-GA Holding Command Center — Module 3: Rental Fleet Tracking & Driver Admin (v2.0)
+ *
+ * Power-User Features for Syahrul:
+ * - Zero-cursor-jump live search
+ * - Quick expiry filter chips (Semua, Kritis <= H-7, H-30, Servis)
+ * - Clickable column sorting + pagination
+ * - 3 analytical views: Daftar Armada, Rekap Biaya per Unit Bisnis, & Rekap Biaya per Vendor
+ * - 1-click Duplicate row, Driver autocomplete datalist, Maintenance Log modal, & Undo delete
  */
 
 import {
   getCollection,
   upsertRecord,
-  deleteRecord,
+  deleteRecords,
   getUnitShort,
   getUnitLabel
 } from '../storage.js';
+import { DRIVER_SUGGESTIONS } from '../config.js';
 import {
   esc,
   formatRupiah,
@@ -20,11 +26,27 @@ import {
   buildTSV,
   copyToClipboard
 } from '../utils/format.js';
+import {
+  sortItems,
+  renderSortTh,
+  bindSortHeaders,
+  paginateItems,
+  renderPaginationBar,
+  bindPaginationBar,
+  confirmAction,
+  renderDatalist
+} from '../utils/ui.js';
 
-let searchQ = '';
-let filterUnit = 'all';
-let filterStatus = 'all';
-let activeSubTab = 'vehicles'; // 'vehicles' | 'rollup'
+const viewState = {
+  searchQ: '',
+  filterUnit: 'all',
+  filterStatus: 'all',
+  expiryChip: 'all', // 'all' | 'h7' | 'h30' | 'maint'
+  subTab: 'vehicles', // 'vehicles' | 'rollup_unit' | 'rollup_vendor'
+  sort: { key: 'contract_end', dir: 'asc' },
+  page: 1,
+  pageSize: 25
+};
 
 const FLEET_STATUS = {
   active: { label: 'Aktif', cls: 'badge-success' },
@@ -32,49 +54,79 @@ const FLEET_STATUS = {
   inactive: { label: 'Nonaktif', cls: 'badge-neutral' }
 };
 
-function openFleetModal(existing, ctx) {
+function getFilteredFleet(allFleet) {
+  const q = viewState.searchQ.trim().toLowerCase();
+  const filtered = allFleet.filter((f) => {
+    if (viewState.filterUnit !== 'all' && f.unit_id !== viewState.filterUnit) return false;
+    if (viewState.filterStatus !== 'all' && f.status !== viewState.filterStatus) return false;
+
+    const left = daysUntil(f.contract_end);
+    if (viewState.expiryChip === 'h7' && !(f.status !== 'inactive' && left !== null && left <= 7)) return false;
+    if (viewState.expiryChip === 'h30' && !(f.status !== 'inactive' && left !== null && left <= 30)) return false;
+    if (viewState.expiryChip === 'maint' && f.status !== 'maintenance') return false;
+
+    if (q) {
+      const hay = `${f.plate_number} ${f.vehicle_model} ${f.vendor_name} ${f.driver_name} ${getUnitLabel(f.unit_id)} ${f.notes || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  return sortItems(filtered, viewState.sort.key, viewState.sort.dir, {
+    plate_number: (f) => f.plate_number || '',
+    vehicle_model: (f) => f.vehicle_model || '',
+    unit: (f) => getUnitShort(f.unit_id),
+    driver_name: (f) => f.driver_name || '',
+    contract_end: (f) => f.contract_end || '9999-12-31',
+    monthly_cost: (f) => Number(f.monthly_cost) || 0,
+    status: (f) => f.status || ''
+  });
+}
+
+function openFleetModal(existing, ctx, { isDuplicate = false } = {}) {
   const units = getCollection('units');
-  const isEdit = Boolean(existing);
+  const isEdit = Boolean(existing) && !isDuplicate;
 
   const bodyHtml = `
     <form id="fleetForm" class="form-grid">
       <div class="form-group">
-        <label class="form-label">Nomor Polisi / Plat <span class="req">*</span></label>
-        <input type="text" id="fltPlate" class="input mono" value="${esc(existing?.plate_number || '')}" placeholder="DA 1482 JG" required />
+        <label class="form-label" for="fltPlate">Nomor Polisi / Plat <span class="req">*</span></label>
+        <input type="text" id="fltPlate" class="input mono fw-600" value="${esc(isEdit ? existing.plate_number : '')}" placeholder="DA 1482 JG" required />
       </div>
       <div class="form-group">
-        <label class="form-label">Unit Bisnis Pengguna</label>
+        <label class="form-label" for="fltUnit">Unit Bisnis Pengguna</label>
         <select id="fltUnit" class="select">
           <option value="">— Pilih Unit Bisnis —</option>
           ${units.map((u) => `<option value="${esc(u.id)}" ${existing?.unit_id === u.id ? 'selected' : ''}>${esc(u.code)} — ${esc(u.name)}</option>`).join('')}
         </select>
       </div>
       <div class="form-group full">
-        <label class="form-label">Model / Tipe Kendaraan <span class="req">*</span></label>
+        <label class="form-label" for="fltModel">Model / Tipe Kendaraan <span class="req">*</span></label>
         <input type="text" id="fltModel" class="input" value="${esc(existing?.vehicle_model || '')}" placeholder="Contoh: Toyota Innova Zenix 2.0 Q HV" required />
       </div>
       <div class="form-group">
-        <label class="form-label">Vendor / Perusahaan Rental</label>
+        <label class="form-label" for="fltVendor">Vendor / Perusahaan Rental</label>
         <input type="text" id="fltVendor" class="input" value="${esc(existing?.vendor_name || '')}" placeholder="PT Mitra Armada Nusantara" />
       </div>
       <div class="form-group">
-        <label class="form-label">Nama Driver Ditugaskan</label>
-        <input type="text" id="fltDriver" class="input" value="${esc(existing?.driver_name || '')}" placeholder="Dony Krisdiyanto / Kasiran / Agus Sutikno" />
+        <label class="form-label" for="fltDriver">Nama Driver Ditugaskan</label>
+        <input type="text" id="fltDriver" list="fltDriverList" class="input" value="${esc(isEdit ? (existing?.driver_name || '') : '')}" placeholder="Dony Krisdiyanto / Kasiran / Agus Sutikno" />
+        ${renderDatalist('fltDriverList', DRIVER_SUGGESTIONS)}
       </div>
       <div class="form-group">
-        <label class="form-label">Mulai Kontrak</label>
+        <label class="form-label" for="fltStart">Mulai Kontrak</label>
         <input type="date" id="fltStart" class="input" value="${esc(existing?.contract_start || todayISO())}" />
       </div>
       <div class="form-group">
-        <label class="form-label">Akhir Kontrak (Jatuh Tempo)</label>
+        <label class="form-label" for="fltEnd">Akhir Kontrak (Jatuh Tempo)</label>
         <input type="date" id="fltEnd" class="input" value="${esc(existing?.contract_end || '')}" />
       </div>
       <div class="form-group">
-        <label class="form-label">Biaya Sewa / Bulan (Rp)</label>
+        <label class="form-label" for="fltCost">Biaya Sewa / Bulan (Rp)</label>
         <input type="number" id="fltCost" class="input tabular-nums" min="0" step="1000" value="${Number(existing?.monthly_cost) || 0}" />
       </div>
       <div class="form-group">
-        <label class="form-label">Status Armada</label>
+        <label class="form-label" for="fltStatus">Status Armada</label>
         <select id="fltStatus" class="select">
           <option value="active" ${(existing?.status || 'active') === 'active' ? 'selected' : ''}>Aktif</option>
           <option value="maintenance" ${existing?.status === 'maintenance' ? 'selected' : ''}>Perawatan / Servis</option>
@@ -82,14 +134,18 @@ function openFleetModal(existing, ctx) {
         </select>
       </div>
       <div class="form-group full">
-        <label class="form-label">Catatan Penugasan</label>
+        <label class="form-label" for="fltNotes">Catatan Penugasan</label>
         <textarea id="fltNotes" class="textarea" rows="2">${esc(existing?.notes || '')}</textarea>
       </div>
     </form>
   `;
 
   ctx.openModal({
-    title: isEdit ? `Edit Armada — ${existing.plate_number}` : 'Tambah Kendaraan Sewa & Penugasan Driver',
+    title: isEdit
+      ? `Edit Armada — ${existing.plate_number}`
+      : isDuplicate
+        ? `Duplikat Kontrak Armada (${existing.vehicle_model})`
+        : 'Tambah Kendaraan Sewa & Penugasan Driver',
     bodyHtml,
     footerHtml: `
       <button type="button" class="btn btn-secondary" id="fltCancelBtn">Batal</button>
@@ -102,14 +158,14 @@ function openFleetModal(existing, ctx) {
     e.preventDefault();
     const plate = document.getElementById('fltPlate').value.trim().toUpperCase().replace(/\s+/g, ' ');
     const allFleet = getCollection('fleet');
-    const dup = allFleet.some((f) => f.id !== existing?.id && f.plate_number.toUpperCase() === plate);
+    const dup = allFleet.some((f) => f.id !== (isEdit ? existing.id : null) && f.plate_number.toUpperCase() === plate);
     if (dup) {
       ctx.showToast(`Nomor Polisi "${plate}" sudah terdaftar di sistem.`, 'danger');
       return;
     }
 
     const payload = {
-      id: existing?.id,
+      id: isEdit ? existing.id : undefined,
       plate_number: plate,
       unit_id: document.getElementById('fltUnit').value,
       vehicle_model: document.getElementById('fltModel').value.trim(),
@@ -149,27 +205,27 @@ function openMaintenanceModal(vehicle, ctx) {
 
         <form id="maintForm" class="form-grid" style="padding:14px;background:var(--bg-surface-subtle);border:1px solid var(--border-subtle);border-radius:var(--radius-sm);margin-bottom:16px;">
           <div class="form-group">
-            <label class="form-label">Tanggal Servis <span class="req">*</span></label>
+            <label class="form-label" for="mntDate">Tanggal Servis <span class="req">*</span></label>
             <input type="date" id="mntDate" class="input input-sm" value="${todayISO()}" required />
           </div>
           <div class="form-group">
-            <label class="form-label">Jenis Servis / Perbaikan <span class="req">*</span></label>
+            <label class="form-label" for="mntType">Jenis Servis / Perbaikan <span class="req">*</span></label>
             <input type="text" id="mntType" class="input input-sm" placeholder="Servis berkala 20.000 km / Ganti ban" required />
           </div>
           <div class="form-group">
-            <label class="form-label">Bengkel / Workshop</label>
+            <label class="form-label" for="mntShop">Bengkel / Workshop</label>
             <input type="text" id="mntShop" class="input input-sm" placeholder="Auto2000 Batulicin" />
           </div>
           <div class="form-group">
-            <label class="form-label">Biaya (Rp)</label>
+            <label class="form-label" for="mntCost">Biaya (Rp)</label>
             <input type="number" id="mntCost" class="input input-sm tabular-nums" min="0" value="0" />
           </div>
           <div class="form-group">
-            <label class="form-label">Jadwal Servis Berikutnya</label>
+            <label class="form-label" for="mntNext">Jadwal Servis Berikutnya</label>
             <input type="date" id="mntNext" class="input input-sm" />
           </div>
           <div class="form-group">
-            <label class="form-label">Status Servis</label>
+            <label class="form-label" for="mntStatus">Status Servis</label>
             <select id="mntStatus" class="select select-sm">
               <option value="in_progress">Sedang Dikerjakan</option>
               <option value="completed" selected>Selesai</option>
@@ -215,7 +271,10 @@ function openMaintenanceModal(vehicle, ctx) {
       footerHtml: `<button type="button" class="btn btn-secondary" id="mntCloseBtn">Tutup</button>`
     });
 
-    document.getElementById('mntCloseBtn')?.addEventListener('click', ctx.closeModal);
+    document.getElementById('mntCloseBtn')?.addEventListener('click', () => {
+      ctx.closeModal();
+      ctx.rerender();
+    });
     document.getElementById('maintForm')?.addEventListener('submit', (e) => {
       e.preventDefault();
       const rec = {
@@ -237,7 +296,7 @@ function openMaintenanceModal(vehicle, ctx) {
 
     document.querySelectorAll('[data-del-mnt]').forEach((b) => {
       b.addEventListener('click', () => {
-        deleteRecord('fleet_maintenance', b.dataset.delMnt, { logSummary: `Hapus log servis ${vehicle.plate_number}` });
+        deleteRecords('fleet_maintenance', [b.dataset.delMnt], { logSummary: `Hapus log servis ${vehicle.plate_number}` });
         draw();
       });
     });
@@ -246,57 +305,39 @@ function openMaintenanceModal(vehicle, ctx) {
   draw();
 }
 
+function computeRollups(allFleet) {
+  const unitMap = new Map();
+  const vendorMap = new Map();
+  for (const f of allFleet.filter((x) => x.status !== 'inactive')) {
+    const uKey = f.unit_id || '__unassigned__';
+    if (!unitMap.has(uKey)) {
+      unitMap.set(uKey, { label: f.unit_id ? getUnitLabel(f.unit_id) : 'Belum Ditautkan ke Unit', count: 0, monthly_cost: 0 });
+    }
+    const uRow = unitMap.get(uKey);
+    uRow.count += 1;
+    uRow.monthly_cost += Number(f.monthly_cost) || 0;
+
+    const vKey = (f.vendor_name || 'Tanpa Vendor').trim();
+    if (!vendorMap.has(vKey)) {
+      vendorMap.set(vKey, { label: vKey, count: 0, monthly_cost: 0 });
+    }
+    const vRow = vendorMap.get(vKey);
+    vRow.count += 1;
+    vRow.monthly_cost += Number(f.monthly_cost) || 0;
+  }
+  const byUnit = [...unitMap.values()].sort((a, b) => b.monthly_cost - a.monthly_cost);
+  const byVendor = [...vendorMap.values()].sort((a, b) => b.monthly_cost - a.monthly_cost);
+  return { byUnit, byVendor };
+}
+
 export function renderFleet(container, ctx) {
   const units = getCollection('units');
-  const allFleet = getCollection('fleet');
-  const maintLogs = getCollection('fleet_maintenance');
-
-  const filtered = allFleet.filter((f) => {
-    if (filterUnit !== 'all' && f.unit_id !== filterUnit) return false;
-    if (filterStatus !== 'all' && f.status !== filterStatus) return false;
-    if (searchQ) {
-      const hay = `${f.plate_number} ${f.vehicle_model} ${f.vendor_name} ${f.driver_name} ${getUnitLabel(f.unit_id)}`.toLowerCase();
-      if (!hay.includes(searchQ.toLowerCase())) return false;
-    }
-    return true;
-  });
-
-  const activeTotalCost = filtered.filter((f) => f.status !== 'inactive').reduce((s, f) => s + (Number(f.monthly_cost) || 0), 0);
-  const h7Count = allFleet.filter((f) => {
-    const d = daysUntil(f.contract_end);
-    return f.status !== 'inactive' && d !== null && d <= 7;
-  }).length;
-  const h30Count = allFleet.filter((f) => {
-    const d = daysUntil(f.contract_end);
-    return f.status !== 'inactive' && d !== null && d > 7 && d <= 30;
-  }).length;
-
-  // Monthly Cost Rollup per Business Unit
-  const rollupMap = new Map();
-  for (const f of allFleet.filter((x) => x.status !== 'inactive')) {
-    const key = f.unit_id || '__unassigned__';
-    if (!rollupMap.has(key)) {
-      rollupMap.set(key, {
-        unit_id: f.unit_id,
-        label: f.unit_id ? getUnitLabel(f.unit_id) : 'Belum Ditautkan ke Unit',
-        count: 0,
-        monthly_cost: 0,
-        annual_est: 0
-      });
-    }
-    const row = rollupMap.get(key);
-    row.count += 1;
-    row.monthly_cost += Number(f.monthly_cost) || 0;
-    row.annual_est = row.monthly_cost * 12;
-  }
-  const rollupRows = Array.from(rollupMap.values()).sort((a, b) => b.monthly_cost - a.monthly_cost);
-  const grandMonthlyRollup = rollupRows.reduce((s, r) => s + r.monthly_cost, 0);
 
   container.innerHTML = `
     <div class="page-header">
       <div class="page-title-group">
         <h1>Rental Fleet Tracking &amp; Administrasi Driver</h1>
-        <p class="page-subtitle">Monitoring kontrak armada sewa, penugasan driver, log servis, dan beban biaya bulanan per unit bisnis.</p>
+        <p class="page-subtitle">Monitoring kontrak armada sewa, penugasan driver, log servis, serta rekap biaya per unit bisnis &amp; vendor.</p>
       </div>
       <div class="page-actions">
         <button class="btn btn-secondary btn-sm" id="fltImportBtn">Impor Excel / CSV</button>
@@ -306,7 +347,53 @@ export function renderFleet(container, ctx) {
       </div>
     </div>
 
-    <section class="kpi-grid">
+    <section class="kpi-grid" id="fltKpiRegion"></section>
+
+    <section class="panel">
+      <div class="tab-bar" id="fltTabBar"></div>
+
+      <div class="filter-bar" id="fltFilterBar">
+        <input type="search" id="fltSearch" class="input input-sm search-input" placeholder="Cari nopol, model, driver (Dony, Kasiran...), vendor..." value="${esc(viewState.searchQ)}" aria-label="Cari armada" />
+        <select id="fltFilterUnit" class="select select-sm" aria-label="Filter Unit Bisnis">
+          <option value="all">Semua Unit</option>
+          ${units.map((u) => `<option value="${esc(u.id)}" ${viewState.filterUnit === u.id ? 'selected' : ''}>${esc(u.code)} — ${esc(u.name)}</option>`).join('')}
+        </select>
+        <select id="fltFilterStatus" class="select select-sm" aria-label="Filter Status">
+          <option value="all">Semua Status</option>
+          <option value="active" ${viewState.filterStatus === 'active' ? 'selected' : ''}>Aktif</option>
+          <option value="maintenance" ${viewState.filterStatus === 'maintenance' ? 'selected' : ''}>Perawatan</option>
+          <option value="inactive" ${viewState.filterStatus === 'inactive' ? 'selected' : ''}>Nonaktif</option>
+        </select>
+        <div class="chip-group" id="fltChipGroup">
+          <button type="button" class="filter-chip" data-chip="all">Semua</button>
+          <button type="button" class="filter-chip" data-chip="h7">Kritis &le; H-7</button>
+          <button type="button" class="filter-chip" data-chip="h30">&le; H-30</button>
+          <button type="button" class="filter-chip" data-chip="maint">Servis</button>
+        </div>
+      </div>
+
+      <div id="fltTableRegion"></div>
+    </section>
+  `;
+
+  function updateRegions() {
+    const allFleet = getCollection('fleet');
+    const maintLogs = getCollection('fleet_maintenance');
+    const filtered = getFilteredFleet(allFleet);
+    const rollups = computeRollups(allFleet);
+
+    const activeTotalCost = filtered.filter((f) => f.status !== 'inactive').reduce((s, f) => s + (Number(f.monthly_cost) || 0), 0);
+    const h7Count = allFleet.filter((f) => {
+      const d = daysUntil(f.contract_end);
+      return f.status !== 'inactive' && d !== null && d <= 7;
+    }).length;
+    const h30Count = allFleet.filter((f) => {
+      const d = daysUntil(f.contract_end);
+      return f.status !== 'inactive' && d !== null && d > 7 && d <= 30;
+    }).length;
+
+    // KPIs
+    container.querySelector('#fltKpiRegion').innerHTML = `
       <article class="kpi-card">
         <div class="kpi-label"><span>Total Armada (Filter)</span></div>
         <div class="kpi-value">${filtered.length}</div>
@@ -318,61 +405,68 @@ export function renderFleet(container, ctx) {
         <div class="kpi-meta tabular-nums">${formatRupiah(activeTotalCost)}</div>
       </article>
       <article class="kpi-card">
-        <div class="kpi-label"><span>Kontrak Kritis (≤ H-7)</span></div>
+        <div class="kpi-label"><span>Kontrak Kritis (&le; H-7)</span></div>
         <div class="kpi-value ${h7Count > 0 ? 'text-danger' : ''}">${h7Count}</div>
-        <div class="kpi-meta">Segera perpanjang / serah terima</div>
+        <div class="kpi-meta">Segera perpanjang / tarik unit</div>
       </article>
       <article class="kpi-card">
         <div class="kpi-label"><span>Peringatan H-30</span></div>
         <div class="kpi-value ${h30Count > 0 ? 'text-warning' : ''}">${h30Count}</div>
-        <div class="kpi-meta">Berakhir dalam 8–30 hari ke depan</div>
+        <div class="kpi-meta">Berakhir dalam 8–30 hari</div>
       </article>
-    </section>
+    `;
 
-    <section class="panel">
-      <div class="tab-bar">
-        <button class="tab-btn ${activeSubTab === 'vehicles' ? 'active' : ''}" data-flt-tab="vehicles">Daftar Armada &amp; Driver (${filtered.length})</button>
-        <button class="tab-btn ${activeSubTab === 'rollup' ? 'active' : ''}" data-flt-tab="rollup">Rekap Biaya Bulanan per Unit Bisnis (${rollupRows.length})</button>
-      </div>
+    // Tabs
+    const tabBar = container.querySelector('#fltTabBar');
+    tabBar.innerHTML = `
+      <button class="tab-btn ${viewState.subTab === 'vehicles' ? 'active' : ''}" data-flt-tab="vehicles">Daftar Armada &amp; Driver (${filtered.length})</button>
+      <button class="tab-btn ${viewState.subTab === 'rollup_unit' ? 'active' : ''}" data-flt-tab="rollup_unit">Rekap per Unit Bisnis (${rollups.byUnit.length})</button>
+      <button class="tab-btn ${viewState.subTab === 'rollup_vendor' ? 'active' : ''}" data-flt-tab="rollup_vendor">Rekap per Vendor Rental (${rollups.byVendor.length})</button>
+    `;
+    tabBar.querySelectorAll('[data-flt-tab]').forEach((t) => {
+      t.addEventListener('click', () => {
+        viewState.subTab = t.dataset.fltTab;
+        updateRegions();
+      });
+    });
 
-      ${activeSubTab === 'vehicles' ? `
-        <div class="filter-bar">
-          <input type="search" id="fltSearch" class="input input-sm search-input" placeholder="Cari nopol, model, driver (Dony, Kasiran...), vendor..." value="${esc(searchQ)}" />
-          <select id="fltFilterUnit" class="select select-sm">
-            <option value="all">Semua Unit</option>
-            ${units.map((u) => `<option value="${esc(u.id)}" ${filterUnit === u.id ? 'selected' : ''}>${esc(u.code)} — ${esc(u.name)}</option>`).join('')}
-          </select>
-          <select id="fltFilterStatus" class="select select-sm">
-            <option value="all">Semua Status</option>
-            <option value="active" ${filterStatus === 'active' ? 'selected' : ''}>Aktif</option>
-            <option value="maintenance" ${filterStatus === 'maintenance' ? 'selected' : ''}>Perawatan</option>
-            <option value="inactive" ${filterStatus === 'inactive' ? 'selected' : ''}>Nonaktif</option>
-          </select>
-        </div>
+    // Toggle filter bar visibility & chip highlight
+    const filterBar = container.querySelector('#fltFilterBar');
+    filterBar.style.display = viewState.subTab === 'vehicles' ? 'flex' : 'none';
+    container.querySelectorAll('[data-chip]').forEach((c) => {
+      c.classList.toggle('active', c.dataset.chip === viewState.expiryChip);
+    });
 
+    const tableRegion = container.querySelector('#fltTableRegion');
+
+    if (viewState.subTab === 'vehicles') {
+      const paged = paginateItems(filtered, viewState.page, viewState.pageSize);
+      viewState.page = paged.page;
+
+      tableRegion.innerHTML = `
         <div class="table-wrap">
           <table class="data-table">
             <thead>
               <tr>
-                <th>No. Polisi</th>
-                <th>Kendaraan &amp; Vendor</th>
-                <th>Unit Bisnis</th>
-                <th>Driver</th>
-                <th>Periode Kontrak</th>
-                <th class="text-right">Biaya / Bulan</th>
-                <th>Status</th>
+                ${renderSortTh('No. Polisi', 'plate_number', viewState.sort)}
+                ${renderSortTh('Kendaraan & Vendor', 'vehicle_model', viewState.sort)}
+                ${renderSortTh('Unit', 'unit', viewState.sort)}
+                ${renderSortTh('Driver', 'driver_name', viewState.sort)}
+                ${renderSortTh('Periode Kontrak', 'contract_end', viewState.sort)}
+                ${renderSortTh('Biaya / Bulan', 'monthly_cost', viewState.sort, { align: 'right' })}
+                ${renderSortTh('Status', 'status', viewState.sort)}
                 <th class="text-right col-actions">Aksi</th>
               </tr>
             </thead>
             <tbody>
-              ${filtered.length === 0
+              ${paged.items.length === 0
                 ? `<tr><td colspan="8"><div class="empty-state"><h3>Belum ada armada cocok</h3>Tambah kendaraan baru atau impor daftar sewa Excel.</div></td></tr>`
-                : filtered.map((f) => {
+                : paged.items.map((f) => {
                     const st = FLEET_STATUS[f.status] || FLEET_STATUS.active;
                     const left = daysUntil(f.contract_end);
                     let expiryBadge = '';
                     if (f.status !== 'inactive' && left !== null) {
-                      if (left < 0) expiryBadge = `<span class="badge badge-danger" style="margin-top:4px;">Expired ${Math.abs(left)} hr</span>`;
+                      if (left < 0) expiryBadge = `<span class="badge badge-danger" style="margin-top:4px;">Lewat ${Math.abs(left)} hr</span>`;
                       else if (left <= 7) expiryBadge = `<span class="badge badge-danger" style="margin-top:4px;">Kritis H-${left}</span>`;
                       else if (left <= 30) expiryBadge = `<span class="badge badge-warning" style="margin-top:4px;">H-${left}</span>`;
                     }
@@ -395,6 +489,7 @@ export function renderFleet(container, ctx) {
                         <td class="col-actions">
                           <div class="row-actions">
                             <button class="btn btn-ghost btn-xs" data-maint="${esc(f.id)}">Servis (${svcCount})</button>
+                            <button class="btn btn-ghost btn-xs" data-dup="${esc(f.id)}" title="Duplikat kontrak untuk nopol baru">Duplikat</button>
                             <button class="btn btn-ghost btn-xs" data-edit="${esc(f.id)}">Edit</button>
                             <button class="btn btn-ghost btn-xs text-danger" data-del="${esc(f.id)}">Hapus</button>
                           </div>
@@ -406,19 +501,60 @@ export function renderFleet(container, ctx) {
             </tbody>
             <tfoot>
               <tr>
-                <td colspan="5">Total Komitmen Sewa Bulanan (Armada Aktif &amp; Servis dalam tampilan)</td>
+                <td colspan="5">Total Komitmen Sewa Bulanan (Armada Aktif &amp; Servis Terfilter)</td>
                 <td class="text-right tabular-nums">${formatRupiah(activeTotalCost)}</td>
                 <td colspan="2"></td>
               </tr>
             </tfoot>
           </table>
         </div>
-      ` : `
+        ${renderPaginationBar(paged, viewState.pageSize)}
+      `;
+
+      bindSortHeaders(tableRegion, viewState.sort, updateRegions);
+      bindPaginationBar(tableRegion, viewState, updateRegions);
+
+      tableRegion.querySelectorAll('[data-maint]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const target = allFleet.find((x) => x.id === b.dataset.maint);
+          if (target) openMaintenanceModal(target, ctx);
+        });
+      });
+      tableRegion.querySelectorAll('[data-dup]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const target = allFleet.find((x) => x.id === b.dataset.dup);
+          if (target) openFleetModal(target, ctx, { isDuplicate: true });
+        });
+      });
+      tableRegion.querySelectorAll('[data-edit]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const target = allFleet.find((x) => x.id === b.dataset.edit);
+          if (target) openFleetModal(target, ctx);
+        });
+      });
+      tableRegion.querySelectorAll('[data-del]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const target = allFleet.find((x) => x.id === b.dataset.del);
+          if (!target) return;
+          confirmAction(ctx, {
+            title: 'Hapus Armada',
+            message: `Hapus kendaraan "${target.plate_number} — ${target.vehicle_model}"?`,
+            confirmLabel: 'Hapus Armada',
+            onConfirm: () => ctx.deleteWithUndo('fleet', [target.id], `Armada ${target.plate_number}`)
+          });
+        });
+      });
+    } else {
+      const rows = viewState.subTab === 'rollup_unit' ? rollups.byUnit : rollups.byVendor;
+      const colLabel = viewState.subTab === 'rollup_unit' ? 'Unit Bisnis / Departemen' : 'Vendor / Perusahaan Rental';
+      const grand = rows.reduce((s, r) => s + r.monthly_cost, 0);
+
+      tableRegion.innerHTML = `
         <div class="table-wrap">
           <table class="data-table">
             <thead>
               <tr>
-                <th>Unit Bisnis / Departemen</th>
+                <th>${colLabel}</th>
                 <th class="text-right">Jumlah Armada Aktif</th>
                 <th class="text-right">Biaya Sewa / Bulan</th>
                 <th class="text-right">Estimasi Tahunan (12 Bln)</th>
@@ -426,14 +562,14 @@ export function renderFleet(container, ctx) {
               </tr>
             </thead>
             <tbody>
-              ${rollupRows.map((r) => {
-                const share = grandMonthlyRollup > 0 ? ((r.monthly_cost / grandMonthlyRollup) * 100).toFixed(1) : '0.0';
+              ${rows.map((r) => {
+                const share = grand > 0 ? ((r.monthly_cost / grand) * 100).toFixed(1) : '0.0';
                 return `
                   <tr>
                     <td class="fw-600">${esc(r.label)}</td>
                     <td class="text-right tabular-nums">${r.count} unit</td>
                     <td class="text-right tabular-nums fw-600">${formatRupiah(r.monthly_cost)}</td>
-                    <td class="text-right tabular-nums text-secondary">${formatRupiah(r.annual_est)}</td>
+                    <td class="text-right tabular-nums text-secondary">${formatRupiah(r.monthly_cost * 12)}</td>
                     <td class="text-right tabular-nums">${share}%</td>
                   </tr>
                 `;
@@ -442,77 +578,65 @@ export function renderFleet(container, ctx) {
             <tfoot>
               <tr>
                 <td>TOTAL HOLDING</td>
-                <td class="text-right tabular-nums">${rollupRows.reduce((s, r) => s + r.count, 0)} unit</td>
-                <td class="text-right tabular-nums">${formatRupiah(grandMonthlyRollup)}</td>
-                <td class="text-right tabular-nums">${formatRupiah(grandMonthlyRollup * 12)}</td>
+                <td class="text-right tabular-nums">${rows.reduce((s, r) => s + r.count, 0)} unit</td>
+                <td class="text-right tabular-nums">${formatRupiah(grand)}</td>
+                <td class="text-right tabular-nums">${formatRupiah(grand * 12)}</td>
                 <td class="text-right tabular-nums">100,0%</td>
               </tr>
             </tfoot>
           </table>
         </div>
-      `}
-    </section>
-  `;
+      `;
+    }
+  }
 
-  // Wire events
-  container.querySelectorAll('[data-flt-tab]').forEach((t) => {
-    t.addEventListener('click', () => { activeSubTab = t.dataset.fltTab; renderFleet(container, ctx); });
-  });
+  // Static filter wiring (no cursor loss!)
   container.querySelector('#fltSearch')?.addEventListener('input', (e) => {
-    searchQ = e.target.value;
-    renderFleet(container, ctx);
-    const el = container.querySelector('#fltSearch');
-    if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+    viewState.searchQ = e.target.value;
+    viewState.page = 1;
+    updateRegions();
   });
-  container.querySelector('#fltFilterUnit')?.addEventListener('change', (e) => { filterUnit = e.target.value; renderFleet(container, ctx); });
-  container.querySelector('#fltFilterStatus')?.addEventListener('change', (e) => { filterStatus = e.target.value; renderFleet(container, ctx); });
+  container.querySelector('#fltFilterUnit')?.addEventListener('change', (e) => {
+    viewState.filterUnit = e.target.value;
+    viewState.page = 1;
+    updateRegions();
+  });
+  container.querySelector('#fltFilterStatus')?.addEventListener('change', (e) => {
+    viewState.filterStatus = e.target.value;
+    viewState.page = 1;
+    updateRegions();
+  });
+  container.querySelectorAll('[data-chip]').forEach((c) => {
+    c.addEventListener('click', () => {
+      viewState.expiryChip = c.dataset.chip;
+      viewState.page = 1;
+      updateRegions();
+    });
+  });
 
   container.querySelector('#fltAddBtn')?.addEventListener('click', () => openFleetModal(null, ctx));
   container.querySelector('#fltPrintBtn')?.addEventListener('click', () => window.print());
   container.querySelector('#fltImportBtn')?.addEventListener('click', () => {
     ctx.openDataLoader('fleet', () => ctx.rerender());
   });
-
   container.querySelector('#fltCopyTsvBtn')?.addEventListener('click', async () => {
+    const allFleet = getCollection('fleet');
+    const rollups = computeRollups(allFleet);
     let tsv = '';
-    if (activeSubTab === 'rollup') {
-      tsv = buildTSV(
-        ['Unit Bisnis', 'Jumlah Armada', 'Biaya Bulanan (Rp)', 'Estimasi Tahunan (Rp)'],
-        rollupRows.map((r) => [r.label, r.count, r.monthly_cost, r.annual_est])
-      );
+    if (viewState.subTab === 'rollup_unit') {
+      tsv = buildTSV(['Unit Bisnis', 'Jumlah Armada', 'Biaya Bulanan (Rp)', 'Estimasi Tahunan (Rp)'], rollups.byUnit.map((r) => [r.label, r.count, r.monthly_cost, r.monthly_cost * 12]));
+    } else if (viewState.subTab === 'rollup_vendor') {
+      tsv = buildTSV(['Vendor Rental', 'Jumlah Armada', 'Biaya Bulanan (Rp)', 'Estimasi Tahunan (Rp)'], rollups.byVendor.map((r) => [r.label, r.count, r.monthly_cost, r.monthly_cost * 12]));
     } else {
+      const filtered = getFilteredFleet(allFleet);
       tsv = buildTSV(
         ['No. Polisi', 'Unit Bisnis', 'Model Kendaraan', 'Vendor', 'Driver', 'Mulai Kontrak', 'Akhir Kontrak', 'Biaya Bulanan (Rp)', 'Status', 'Catatan'],
-        filtered.map((f) => [
-          f.plate_number, getUnitLabel(f.unit_id), f.vehicle_model, f.vendor_name,
-          f.driver_name, f.contract_start, f.contract_end, f.monthly_cost, f.status, f.notes
-        ])
+        filtered.map((f) => [f.plate_number, getUnitLabel(f.unit_id), f.vehicle_model, f.vendor_name, f.driver_name, f.contract_start, f.contract_end, f.monthly_cost, f.status, f.notes])
       );
     }
     const ok = await copyToClipboard(tsv);
     ctx.showToast(ok ? 'Data Rental Fleet disalin sebagai TSV (siap paste ke Excel/Sheets).' : 'Gagal menyalin TSV.', ok ? 'success' : 'danger');
   });
 
-  container.querySelectorAll('[data-maint]').forEach((b) => {
-    b.addEventListener('click', () => {
-      const target = allFleet.find((x) => x.id === b.dataset.maint);
-      if (target) openMaintenanceModal(target, ctx);
-    });
-  });
-  container.querySelectorAll('[data-edit]').forEach((b) => {
-    b.addEventListener('click', () => {
-      const target = allFleet.find((x) => x.id === b.dataset.edit);
-      if (target) openFleetModal(target, ctx);
-    });
-  });
-  container.querySelectorAll('[data-del]').forEach((b) => {
-    b.addEventListener('click', () => {
-      const target = allFleet.find((x) => x.id === b.dataset.del);
-      if (target && confirm(`Hapus armada "${target.plate_number}"?`)) {
-        deleteRecord('fleet', target.id, { logSummary: `Hapus armada ${target.plate_number}` });
-        ctx.showToast(`Armada ${target.plate_number} dihapus.`, 'warning');
-        ctx.rerender();
-      }
-    });
-  });
+  updateRegions();
 }

@@ -1,5 +1,5 @@
 /**
- * JG-GA Holding Command Center — Two-Way Supabase REST Sync Engine
+ * JG-GA Holding Command Center — Two-Way Supabase REST Sync Engine (v2.0)
  *
  * Uses pure Fetch API against PostgREST endpoints (`/rest/v1/jg_ga_*`).
  * Zero external SDK required, safe on restricted corporate laptops, and safe
@@ -21,7 +21,8 @@ const TABLE_MAP = [
   { col: 'fleet', table: 'jg_ga_fleet' },
   { col: 'fleet_maintenance', table: 'jg_ga_fleet_maintenance' },
   { col: 'payment_plans', table: 'jg_ga_payment_plans' },
-  { col: 'stock_opname', table: 'jg_ga_stock_opname' }
+  { col: 'stock_opname', table: 'jg_ga_stock_opname' },
+  { col: 'tasks', table: 'jg_ga_tasks', optionalTable: true }
 ];
 
 function buildHeaders(cfg, extra = {}) {
@@ -39,10 +40,8 @@ function buildHeaders(cfg, extra = {}) {
 function sanitizeForSupabase(col, rec) {
   const copy = { ...rec };
   if (col === 'stock_opname') {
-    // `delta` is a PostgreSQL GENERATED ALWAYS column
     delete copy.delta;
   }
-  // Convert empty date strings to null for PostgreSQL date columns
   for (const dateField of ['doc_date', 'contract_start', 'contract_end', 'due_date', 'service_date', 'next_service_date']) {
     if (dateField in copy && copy[dateField] === '') {
       copy[dateField] = null;
@@ -54,9 +53,6 @@ function sanitizeForSupabase(col, rec) {
   return copy;
 }
 
-/**
- * Test connectivity to Supabase REST endpoint (`jg_ga_units`).
- */
 export async function testSupabaseConnection() {
   const cfg = getSupabaseConfig();
   if (!cfg.url || !cfg.anonKey) {
@@ -77,9 +73,6 @@ export async function testSupabaseConnection() {
   }
 }
 
-/**
- * Push all local collections (and replay pending deletes from sync queue) to Supabase.
- */
 export async function pushAllToSupabase() {
   if (!isSupabaseConfigured()) {
     throw new Error('Supabase belum dikonfigurasi di js/config.js atau Pengaturan.');
@@ -102,19 +95,9 @@ export async function pushAllToSupabase() {
     }
   }
 
-  // 2. Upsert collections in FK-safe order (units -> documents/fleet/payment_plans/opname -> fleet_maintenance)
-  const ordered = [
-    'units',
-    'documents',
-    'fleet',
-    'fleet_maintenance',
-    'payment_plans',
-    'stock_opname'
-  ];
-
-  for (const col of ordered) {
-    const mapping = TABLE_MAP.find((t) => t.col === col);
-    const rows = getCollection(col).map((r) => sanitizeForSupabase(col, r));
+  // 2. Upsert collections in FK-safe order
+  for (const mapping of TABLE_MAP) {
+    const rows = getCollection(mapping.col).map((r) => sanitizeForSupabase(mapping.col, r));
     if (rows.length === 0) {
       report.push({ table: mapping.table, count: 0, status: 'skipped' });
       continue;
@@ -127,6 +110,10 @@ export async function pushAllToSupabase() {
     });
 
     if (!res.ok) {
+      if (mapping.optionalTable && res.status === 404) {
+        report.push({ table: mapping.table, count: 0, status: 'tabel belum dibuat di SQL' });
+        continue;
+      }
       const errTxt = await res.text();
       throw new Error(`Push gagal pada ${mapping.table} (HTTP ${res.status}): ${errTxt.slice(0, 200)}`);
     }
@@ -138,9 +125,6 @@ export async function pushAllToSupabase() {
   return report;
 }
 
-/**
- * Pull all tables from Supabase and merge/update local offline store.
- */
 export async function pullAllFromSupabase() {
   if (!isSupabaseConfigured()) {
     throw new Error('Supabase belum dikonfigurasi di js/config.js atau Pengaturan.');
@@ -148,12 +132,13 @@ export async function pullAllFromSupabase() {
   const cfg = getSupabaseConfig();
   const report = [];
 
-  for (const { col, table } of TABLE_MAP) {
+  for (const { col, table, optionalTable } of TABLE_MAP) {
     const res = await fetch(`${cfg.url}/rest/v1/${table}?select=*`, {
       method: 'GET',
       headers: buildHeaders(cfg)
     });
     if (!res.ok) {
+      if (optionalTable && res.status === 404) continue;
       const errTxt = await res.text();
       throw new Error(`Pull gagal pada ${table} (HTTP ${res.status}): ${errTxt.slice(0, 200)}`);
     }

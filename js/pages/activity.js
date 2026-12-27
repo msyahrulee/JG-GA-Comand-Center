@@ -1,33 +1,40 @@
 /**
- * JG-GA Holding Command Center — Cross-Module Activity & Audit Log
- * Displays complete chronological trail of who added, edited, verified,
- * imported, synced, or deleted records across all modules.
+ * JG-GA Holding Command Center — Cross-Module Activity & Audit Log (v2.0)
+ * Zero-cursor-jump live search, pagination, and one-click Salin TSV.
  */
 
 import { getCollection } from '../storage.js';
 import { esc, formatDateTimeID, buildTSV, copyToClipboard } from '../utils/format.js';
+import { paginateItems, renderPaginationBar, bindPaginationBar } from '../utils/ui.js';
 
-let searchQ = '';
-let filterModule = 'all';
+const viewState = {
+  searchQ: '',
+  filterModule: 'all',
+  page: 1,
+  pageSize: 50
+};
 
-export function renderActivity(container, ctx) {
-  const logs = getCollection('activity_log');
-  const modules = Array.from(new Set(logs.map((l) => l.module).filter(Boolean)));
-
-  const filtered = logs.filter((l) => {
-    if (filterModule !== 'all' && l.module !== filterModule) return false;
-    if (searchQ) {
-      const hay = `${l.actor} ${l.actor_role} ${l.module} ${l.action} ${l.summary}`.toLowerCase();
-      if (!hay.includes(searchQ.toLowerCase())) return false;
+function getFilteredLogs(logs) {
+  const q = viewState.searchQ.trim().toLowerCase();
+  return logs.filter((l) => {
+    if (viewState.filterModule !== 'all' && l.module !== viewState.filterModule) return false;
+    if (q) {
+      const hay = `${l.actor} ${l.module} ${l.action} ${l.summary}`.toLowerCase();
+      if (!hay.includes(q)) return false;
     }
     return true;
   });
+}
+
+export function renderActivity(container, ctx) {
+  const logsInit = getCollection('activity_log');
+  const modules = Array.from(new Set(logsInit.map((l) => l.module).filter(Boolean)));
 
   container.innerHTML = `
     <div class="page-header">
       <div class="page-title-group">
         <h1>Log Aktivitas &amp; Audit Trail Lintas Modul</h1>
-        <p class="page-subtitle">Jejak audit otomatis setiap penambahan, pembaruan, verifikasi, impor Excel, backup, dan sinkronisasi.</p>
+        <p class="page-subtitle">Jejak audit otomatis setiap penambahan, pembaruan, verifikasi, impor Excel, backup, dan sinkronisasi oleh Syahrul.</p>
       </div>
       <div class="page-actions">
         <button class="btn btn-secondary btn-sm" id="actCopyTsvBtn">Salin TSV</button>
@@ -37,39 +44,52 @@ export function renderActivity(container, ctx) {
 
     <section class="panel">
       <div class="filter-bar">
-        <input type="search" id="actSearch" class="input input-sm search-input" placeholder="Cari PIC, modul, aksi, atau uraian..." value="${esc(searchQ)}" />
-        <select id="actFilterMod" class="select select-sm">
+        <input type="search" id="actSearch" class="input input-sm search-input" placeholder="Cari modul, aksi, nomor referensi, atau uraian..." value="${esc(viewState.searchQ)}" aria-label="Cari log aktivitas" />
+        <select id="actFilterMod" class="select select-sm" aria-label="Filter Modul">
           <option value="all">Semua Modul</option>
-          ${modules.map((m) => `<option value="${esc(m)}" ${filterModule === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}
+          ${modules.map((m) => `<option value="${esc(m)}" ${viewState.filterModule === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}
         </select>
-        <span class="text-muted" style="margin-left:auto;font-size:12.5px;">Menampilkan <strong>${filtered.length}</strong> log terbaru</span>
+        <span class="text-muted tabular-nums" id="actCountSummary" style="margin-left:auto;font-size:12.5px;"></span>
       </div>
 
+      <div id="actTableRegion"></div>
+    </section>
+  `;
+
+  function updateTableRegion() {
+    const logs = getCollection('activity_log');
+    const filtered = getFilteredLogs(logs);
+    const paged = paginateItems(filtered, viewState.page, viewState.pageSize);
+    viewState.page = paged.page;
+
+    const countEl = container.querySelector('#actCountSummary');
+    if (countEl) countEl.innerHTML = `Total <strong>${filtered.length}</strong> log`;
+
+    const tableRegion = container.querySelector('#actTableRegion');
+    tableRegion.innerHTML = `
       <div class="table-wrap">
         <table class="data-table">
           <thead>
             <tr>
               <th>Waktu</th>
-              <th>PIC / Pengguna</th>
-              <th>Peran</th>
+              <th>Operator</th>
               <th>Modul</th>
               <th>Aksi</th>
               <th>Ringkasan Aktivitas</th>
             </tr>
           </thead>
           <tbody>
-            ${filtered.length === 0
-              ? `<tr><td colspan="6"><div class="empty-state">Belum ada log aktivitas yang cocok.</div></td></tr>`
-              : filtered.map((l) => {
+            ${paged.items.length === 0
+              ? `<tr><td colspan="5"><div class="empty-state">Belum ada log aktivitas yang cocok.</div></td></tr>`
+              : paged.items.map((l) => {
                   const actionCls =
                     l.action === 'DELETE' ? 'badge-danger' :
                     l.action === 'IMPORT' || l.action === 'SYNC_PUSH' || l.action === 'SYNC_PULL' ? 'badge-info' :
-                    l.action === 'VERIFY' || l.action === 'BACKUP' ? 'badge-success' : 'badge-neutral';
+                    l.action === 'VERIFY' || l.action === 'BACKUP' || l.action === 'BULK_UPDATE' ? 'badge-success' : 'badge-neutral';
                   return `
                     <tr>
                       <td class="tabular-nums text-muted" style="white-space:nowrap;">${formatDateTimeID(l.timestamp)}</td>
-                      <td class="fw-600" style="white-space:nowrap;">${esc(l.actor)}</td>
-                      <td><span class="badge badge-neutral badge-no-dot">${esc(l.actor_role)}</span></td>
+                      <td class="fw-600" style="white-space:nowrap;">${esc(l.actor || 'Syahrul')}</td>
                       <td><span class="mono">${esc(l.module)}</span></td>
                       <td><span class="badge ${actionCls} badge-no-dot mono">${esc(l.action)}</span></td>
                       <td>${esc(l.summary)}</td>
@@ -80,26 +100,32 @@ export function renderActivity(container, ctx) {
           </tbody>
         </table>
       </div>
-    </section>
-  `;
+      ${renderPaginationBar(paged, viewState.pageSize)}
+    `;
+
+    bindPaginationBar(tableRegion, viewState, updateTableRegion);
+  }
 
   container.querySelector('#actSearch')?.addEventListener('input', (e) => {
-    searchQ = e.target.value;
-    renderActivity(container, ctx);
-    const el = container.querySelector('#actSearch');
-    if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+    viewState.searchQ = e.target.value;
+    viewState.page = 1;
+    updateTableRegion();
   });
   container.querySelector('#actFilterMod')?.addEventListener('change', (e) => {
-    filterModule = e.target.value;
-    renderActivity(container, ctx);
+    viewState.filterModule = e.target.value;
+    viewState.page = 1;
+    updateTableRegion();
   });
   container.querySelector('#actPrintBtn')?.addEventListener('click', () => window.print());
   container.querySelector('#actCopyTsvBtn')?.addEventListener('click', async () => {
+    const filtered = getFilteredLogs(getCollection('activity_log'));
     const tsv = buildTSV(
-      ['Waktu', 'PIC', 'Peran', 'Modul', 'Aksi', 'Ringkasan'],
-      filtered.map((l) => [l.timestamp, l.actor, l.actor_role, l.module, l.action, l.summary])
+      ['Waktu', 'Operator', 'Modul', 'Aksi', 'Ringkasan'],
+      filtered.map((l) => [l.timestamp, l.actor || 'Syahrul', l.module, l.action, l.summary])
     );
     const ok = await copyToClipboard(tsv);
     ctx.showToast(ok ? `${filtered.length} baris log audit disalin sebagai TSV.` : 'Gagal menyalin.', ok ? 'success' : 'danger');
   });
+
+  updateTableRegion();
 }
