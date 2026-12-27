@@ -1,0 +1,21 @@
+{
+  "name": "JG-GA Holding Command Center",
+  "short_name": "JG-GA Center",
+  "description": "Centralized General Affairs Operations & Administration Command Center for PT Jhonlin Group (27 Business Units + 8 Private Departments).",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0F172A",
+  "theme_color": "#0F172A",
+  "lang": "id-ID",
+  "categories": ["business", "productivity", "utilities"],
+  "icons": [
+    {
+      "src": "./assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
