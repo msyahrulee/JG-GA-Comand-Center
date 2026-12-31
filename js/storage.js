@@ -7,7 +7,7 @@
  */
 
 import { STORAGE_PREFIX, OPERATOR_PROFILE } from './config.js';
-import { buildSeedUnits, buildSeedData } from './data/seed.js';
+import { buildSeedUnits, buildSeedData, isLegacySeedId } from './data/seed.js';
 import { uid, todayISO } from './utils/format.js';
 
 export const COLLECTIONS = [
@@ -91,21 +91,29 @@ export function initStore() {
       persistCollection(col);
     }
     localStorage.setItem(KEY('initialized'), new Date().toISOString());
+    localStorage.setItem(KEY('seed_purged_v22'), '1');
   } else {
     for (const col of COLLECTIONS) {
       try {
         const raw = localStorage.getItem(KEY(col));
-        if (raw === null && col === 'tasks') {
-          // Seamless v1 -> v2 upgrade: seed initial tasks once if absent
-          state.tasks = buildSeedData().tasks || [];
-          persistCollection('tasks');
-        } else {
-          state[col] = raw ? JSON.parse(raw) : [];
-        }
+        state[col] = raw ? JSON.parse(raw) : [];
       } catch (err) {
         console.warn(`[Store] Corrupted ${col}, resetting empty:`, err);
         state[col] = [];
       }
+    }
+    // One-time cleanup of legacy fictitious records (*_seed_*) without touching real user data
+    if (!localStorage.getItem(KEY('seed_purged_v22'))) {
+      for (const col of COLLECTIONS) {
+        if (col === 'units') continue;
+        const before = state[col] || [];
+        const cleaned = before.filter((item) => !isLegacySeedId(item?.id));
+        if (cleaned.length !== before.length) {
+          state[col] = cleaned;
+          persistCollection(col);
+        }
+      }
+      localStorage.setItem(KEY('seed_purged_v22'), '1');
     }
     if (!state.units || state.units.length === 0) {
       state.units = buildSeedUnits();

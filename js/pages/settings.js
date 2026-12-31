@@ -40,7 +40,10 @@ import {
   sortItems,
   renderSortTh,
   bindSortHeaders,
-  confirmAction
+  confirmAction,
+  withButtonLoading,
+  flashCopiedButton,
+  renderSkeletonRows
 } from '../utils/ui.js';
 
 const viewState = {
@@ -424,13 +427,15 @@ export function renderSettings(container, ctx) {
     });
     container.querySelector('#uAddBtn')?.addEventListener('click', () => openUnitModal(null, ctx));
     container.querySelector('#uImportBtn')?.addEventListener('click', () => ctx.openDataLoader('units', () => ctx.rerender()));
-    container.querySelector('#uCopyTsvBtn')?.addEventListener('click', async () => {
+    container.querySelector('#uCopyTsvBtn')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
       const filteredUnits = getFilteredUnits(getCollection('units'));
       const tsv = buildTSV(
         ['Kode', 'Nama Entitas', 'Kategori', 'Status'],
         filteredUnits.map((u) => [u.code, u.name, u.category, u.is_active !== false ? 'Aktif' : 'Nonaktif'])
       );
       const ok = await copyToClipboard(tsv);
+      if (ok) flashCopiedButton(btn, `${filteredUnits.length} Unit`);
       ctx.showToast(ok ? `${filteredUnits.length} unit bisnis disalin sebagai TSV.` : 'Gagal menyalin.', ok ? 'success' : 'danger');
     });
     updateUnitsTableRegion();
@@ -446,30 +451,37 @@ export function renderSettings(container, ctx) {
     ctx.rerender();
   });
 
-  container.querySelector('#sbTestBtn')?.addEventListener('click', async () => {
+  container.querySelector('#sbTestBtn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
     const resEl = document.getElementById('sbTestResult');
-    if (resEl) resEl.innerHTML = '<span class="text-muted">Menguji koneksi ke Supabase REST...</span>';
-    const res = await testSupabaseConnection();
-    if (resEl) {
-      resEl.innerHTML = `<div class="alert-box ${res.ok ? 'success' : 'danger'}" style="margin:0;">${esc(res.message)}</div>`;
-    }
+    if (resEl) resEl.innerHTML = '<div class="skeleton" style="height:36px;width:100%;border-radius:var(--radius-sm);"></div>';
+    await withButtonLoading(btn, 'Menguji...', async () => {
+      const res = await testSupabaseConnection();
+      if (resEl) {
+        resEl.innerHTML = `<div class="alert-box ${res.ok ? 'success' : 'danger'}" style="margin:0;">${esc(res.message)}</div>`;
+      }
+    });
   });
 
-  container.querySelector('#sbPushBtn')?.addEventListener('click', async () => {
+  container.querySelector('#sbPushBtn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
     const logEl = document.getElementById('sbSyncLog');
     if (logEl) logEl.textContent = 'Mengirim data lokal ke Supabase (jg_ga_*)...';
-    try {
-      const rep = await pushAllToSupabase();
-      if (logEl) logEl.textContent = rep.map((r) => `✓ ${r.table}: ${r.count} baris (${r.status})`).join('\n');
-      ctx.showToast('Push sinkronisasi ke Supabase berhasil!', 'success');
-      ctx.updateChrome();
-    } catch (err) {
-      if (logEl) logEl.textContent = `✗ ${err.message}`;
-      ctx.showToast(err.message, 'danger');
-    }
+    await withButtonLoading(btn, 'Mengirim...', async () => {
+      try {
+        const rep = await pushAllToSupabase();
+        if (logEl) logEl.textContent = rep.map((r) => `✓ ${r.table}: ${r.count} baris (${r.status})`).join('\n');
+        ctx.showToast('Push sinkronisasi ke Supabase berhasil!', 'success');
+        ctx.updateChrome();
+      } catch (err) {
+        if (logEl) logEl.textContent = `✗ ${err.message}`;
+        ctx.showToast(err.message, 'danger');
+      }
+    });
   });
 
-  container.querySelector('#sbPullBtn')?.addEventListener('click', () => {
+  container.querySelector('#sbPullBtn')?.addEventListener('click', (e) => {
+    const btn = e.currentTarget;
     confirmAction(ctx, {
       title: 'Pull Data dari Supabase',
       message: 'Pull dari Supabase akan menggantikan data tabel lokal dengan data terbaru di server Supabase. Lanjutkan?',
@@ -477,16 +489,18 @@ export function renderSettings(container, ctx) {
       danger: false,
       onConfirm: async () => {
         const logEl = document.getElementById('sbSyncLog');
-        if (logEl) logEl.textContent = 'Mengunduh data dari Supabase (jg_ga_*)...';
-        try {
-          const rep = await pullAllFromSupabase();
-          if (logEl) logEl.textContent = rep.map((r) => `✓ ${r.table}: ${r.count} baris dimuat`).join('\n');
-          ctx.showToast('Pull sinkronisasi dari Supabase berhasil!', 'success');
-          ctx.rerender();
-        } catch (err) {
-          if (logEl) logEl.textContent = `✗ ${err.message}`;
-          ctx.showToast(err.message, 'danger');
-        }
+        if (logEl) logEl.innerHTML = `<table class="data-table"><tbody>${renderSkeletonRows(3, 3)}</tbody></table>`;
+        await withButtonLoading(btn, 'Menarik...', async () => {
+          try {
+            const rep = await pullAllFromSupabase();
+            if (logEl) logEl.textContent = rep.map((r) => `✓ ${r.table}: ${r.count} baris dimuat`).join('\n');
+            ctx.showToast('Pull sinkronisasi dari Supabase berhasil!', 'success');
+            ctx.rerender();
+          } catch (err) {
+            if (logEl) logEl.textContent = `✗ ${err.message}`;
+            ctx.showToast(err.message, 'danger');
+          }
+        });
       }
     });
   });

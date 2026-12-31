@@ -10,7 +10,7 @@
   <link rel="manifest" href="./manifest.json" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./css/style.css" />
   <link rel="stylesheet" href="./css/print.css" />
 </head>
@@ -19,56 +19,74 @@
     <!-- Mobile Sidebar Overlay -->
     <div id="sidebarOverlay" class="sidebar-overlay" aria-hidden="true"></div>
 
-    <!-- Sidebar Navigation -->
-    <aside id="sidebar" class="sidebar" aria-label="Navigasi Utama">
+    <!-- ======================================================================
+         OBSIDIAN SLATE (#0F172A) PRECISION EXECUTIVE SIDEBAR
+         Collapsible ([) with Crisp Typography & Deep Teal Active Indicator Bar
+    ====================================================================== -->
+    <aside id="sidebar" class="sidebar no-print" aria-label="Navigasi Utama">
       <div class="sidebar-brand">
         <img src="./assets/icon.svg" alt="Lambang JG-GA" />
         <div class="brand-meta">
-          <div class="brand-title">JG-GA Command Center</div>
-          <div class="brand-sub">PT Jhonlin Group Holding</div>
+          <div class="brand-title-row">
+            <span class="brand-title">JG-GA Command</span>
+            <span class="brand-env-pill">HOLDING</span>
+          </div>
+          <div class="brand-sub">PT Jhonlin Group · 35 Unit</div>
         </div>
       </div>
 
       <nav class="sidebar-nav" id="sidebarNav">
-        <div class="nav-section-label">Ringkasan Eksekutif</div>
+        <div class="nav-section-label">RINGKASAN EKSEKUTIF</div>
         <button class="nav-item active" data-route="dashboard" id="nav-dashboard" title="Dashboard Holding (Alt+1)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
           <span>Dashboard Holding</span>
         </button>
 
-        <div class="nav-section-label">Operasional General Affairs</div>
+        <div class="nav-section-label">OPERASIONAL GENERAL AFFAIRS</div>
         <button class="nav-item" data-route="documents" id="nav-documents" title="Penomoran Dokumen (Alt+2)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
           <span>Penomoran Dokumen</span>
           <span class="nav-badge" id="badge-documents">0</span>
         </button>
 
         <button class="nav-item" data-route="fleet" id="nav-fleet" title="Rental Fleet & Driver (Alt+3)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 16H9m10 0h3v-3.15a1 1 0 0 0-.84-.99L16 11l-2.7-3.6a1 1 0 0 0-.8-.4H5.24a2 2 0 0 0-1.8 1.1l-.8 1.63A6 6 0 0 0 2 12.42V16h2"/><circle cx="6.5" cy="16.5" r="2.5"/><circle cx="16.5" cy="16.5" r="2.5"/></svg>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M14 16H9m10 0h3v-3.15a1 1 0 0 0-.84-.99L16 11l-2.7-3.6a1 1 0 0 0-.8-.4H5.24a2 2 0 0 0-1.8 1.1l-.8 1.63A6 6 0 0 0 2 12.42V16h2"/><circle cx="6.5" cy="16.5" r="2.5"/><circle cx="16.5" cy="16.5" r="2.5"/></svg>
           <span>Rental Fleet &amp; Driver</span>
           <span class="nav-badge" id="badge-fleet">0</span>
         </button>
 
         <button class="nav-item" data-route="payment-plan" id="nav-payment-plan" title="Payment Plan (Alt+4)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>
           <span>Payment Plan</span>
           <span class="nav-badge" id="badge-payment-plan">0</span>
         </button>
 
         <button class="nav-item" data-route="stock-opname" id="nav-stock-opname" title="Stock Opname (Alt+5)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
           <span>Stock Opname</span>
           <span class="nav-badge" id="badge-stock-opname">0</span>
         </button>
 
-        <div class="nav-section-label">Tata Kelola &amp; Sistem</div>
+        <div class="nav-section-label">MONITORING &amp; PRIORITAS</div>
+        <button class="nav-item" id="navLiveTasks" type="button" title="Buka Meja Kerja Harian Syahrul">
+          <span class="live-dot-mini live-dot-teal" aria-hidden="true"></span>
+          <span>Tindak Lanjut Aktif</span>
+          <span class="nav-badge" id="liveTaskCount">0</span>
+        </button>
+        <button class="nav-item" data-route="payment-plan" id="navLiveCritical" title="Lihat Tagihan Overdue & Kontrak Kritis">
+          <span class="live-dot-mini live-dot-amber" aria-hidden="true"></span>
+          <span>Alert &amp; Jatuh Tempo</span>
+          <span class="nav-badge" id="liveCriticalCount">0</span>
+        </button>
+
+        <div class="nav-section-label">TATA KELOLA &amp; SISTEM</div>
         <button class="nav-item" data-route="activity" id="nav-activity" title="Log Aktivitas & Audit (Alt+6)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
           <span>Log Aktivitas &amp; Audit</span>
         </button>
 
         <button class="nav-item" data-route="settings" id="nav-settings" title="Master Data & Sistem (Alt+7)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           <span>Master Data &amp; Sistem</span>
         </button>
       </nav>
@@ -82,54 +100,56 @@
           <span class="mono" id="syncQueueCount" style="font-size:11px;color:#94A3B8;">0</span>
         </div>
         <div class="sidebar-meta-line">
-          <span>v2.0 · 27 Unit + 8 Privat</span>
+          <span class="mono">v2.4 · 27U + 8P</span>
           <span id="networkStatusLabel">Online</span>
         </div>
       </div>
     </aside>
 
-    <!-- Main Workspace -->
+    <!-- ======================================================================
+         MAIN PRECISION WORKSPACE (#F2F5F8 Architectural Dot-Grid Canvas)
+    ====================================================================== -->
     <div class="main-workspace">
       <!-- PWA Update Banner -->
       <div id="pwaUpdateBanner" class="pwa-banner" role="alert">
-        <span>Pembaruan aplikasi <strong>JG-GA Command Center v2.0</strong> tersedia. Muat ulang untuk menggunakan versi terbaru.</span>
+        <span>Pembaruan aplikasi <strong>JG-GA Command Center v2.4</strong> tersedia. Muat ulang untuk menggunakan versi terbaru.</span>
         <div style="display:flex;gap:8px;">
-          <button id="pwaReloadBtn" class="btn btn-accent btn-sm">Perbarui Sekarang</button>
+          <button id="pwaReloadBtn" class="btn btn-amber btn-sm">Perbarui Sekarang</button>
           <button id="pwaDismissBtn" class="btn btn-ghost btn-sm" style="color:#E2E8F0;">Nanti</button>
         </div>
       </div>
 
       <!-- Top Navigation Bar -->
-      <header class="topbar">
+      <header class="topbar no-print">
         <div class="topbar-left">
           <button id="menuToggleBtn" class="icon-btn menu-toggle" aria-label="Buka menu navigasi">
-            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
           </button>
           <button id="sidebarCollapseBtn" class="icon-btn desktop-collapse-btn" title="Lipat / Buka Sidebar (Tombol [ )" aria-label="Lipat atau buka sidebar">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/></svg>
           </button>
           <button id="cmdkTriggerBtn" class="topbar-search-trigger" title="Buka Command Palette (Ctrl + K)">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-            <span class="search-text">Cari surat, nopol, vendor, unit, aksi...</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <span class="search-text">Cari nomor surat, nopol, vendor, unit, perintah...</span>
             <span class="kbd">Ctrl K</span>
           </button>
         </div>
 
         <div class="topbar-right">
           <button id="workbenchBtn" class="workbench-trigger" title="Buka Meja Kerja Harian & Catatan Cepat Syahrul">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
             <span>Meja Kerja</span>
-            <span class="workbench-count" id="workbenchTaskBadge">0</span>
+            <span class="workbench-count mono" id="workbenchTaskBadge">0</span>
           </button>
 
           <button id="backupAgeBadge" class="backup-age-badge" title="Klik untuk unduh Backup JSON sekarang atau buka pengaturan">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            <span class="badge-label" id="backupAgeText">Belum Backup</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span class="badge-label" id="backupAgeText">Backup JSON</span>
           </button>
 
           <button id="themeToggleBtn" class="icon-btn" title="Ganti Mode Terang / Gelap" aria-label="Ganti Mode Terang atau Gelap">
-            <svg id="themeIconSun" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="display:none;" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
-            <svg id="themeIconMoon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+            <svg id="themeIconSun" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="display:none;" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+            <svg id="themeIconMoon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
           </button>
 
           <div class="operator-pill" title="Operator Tunggal Aktif: Syahrul — General Affair Admin">
@@ -154,9 +174,21 @@
         </div>
       </div>
 
-      <!-- Dynamic Module Container -->
+      <!-- Dynamic Module Container (Initial Skeleton Shimmer) -->
       <main id="appMain" class="main-content" role="main">
-        <div class="empty-state">Memuat JG-GA Holding Command Center...</div>
+        <div class="skeleton-page" aria-busy="true" aria-label="Memuat JG-GA Holding Command Center">
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <div class="skeleton skeleton-title"></div>
+            <div class="skeleton skeleton-sub"></div>
+          </div>
+          <div class="kpi-grid">
+            <div class="skeleton skeleton-card"></div>
+            <div class="skeleton skeleton-card"></div>
+            <div class="skeleton skeleton-card"></div>
+            <div class="skeleton skeleton-card"></div>
+          </div>
+          <div class="skeleton skeleton-panel"></div>
+        </div>
       </main>
     </div>
   </div>
@@ -187,25 +219,28 @@
     </div>
   </div>
 
-  <!-- Global Command Palette (Ctrl + K) -->
+  <!-- Tactile Dark-Glass Global Command Palette (Ctrl + K) -->
   <div id="cmdkBackdrop" class="cmdk-backdrop" role="dialog" aria-modal="true" aria-label="Command Palette">
     <div class="cmdk-box">
       <div class="cmdk-input-wrap">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="text-muted" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="cmdk-search-icon" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
         <input id="cmdkInput" type="text" class="cmdk-input" placeholder="Ketik nomor surat, nopol, vendor, unit, atau perintah cepat..." autocomplete="off" />
-        <span class="kbd">ESC</span>
+        <span class="cmdk-keycap">ESC</span>
       </div>
       <div id="cmdkResults" class="cmdk-results"></div>
       <div class="cmdk-footer">
-        <span><strong>↑↓</strong> Navigasi</span>
-        <span><strong>Enter</strong> Buka / Jalankan</span>
-        <span><strong>Esc</strong> Tutup</span>
+        <span><kbd class="cmdk-keycap-sm">↑↓</kbd> Navigasi</span>
+        <span><kbd class="cmdk-keycap-sm">↵ Enter</kbd> Buka / Jalankan</span>
+        <span><kbd class="cmdk-keycap-sm">Esc</kbd> Tutup</span>
       </div>
     </div>
   </div>
 
   <!-- Toast Stack -->
   <div id="toastStack" class="toast-stack" aria-live="polite"></div>
+
+  <!-- Global Slim Bottom Async Loading Bar -->
+  <div id="bottomLoadingBar" class="bottom-loading-bar" aria-hidden="true"></div>
 
   <!-- Lightweight SheetJS CDN (Graceful offline fallback built into data-loader.js) -->
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>

@@ -3,7 +3,7 @@
  * Offline-first asset caching with versioned invalidation and in-app update trigger.
  */
 
-const CACHE_VERSION = 'jg-ga-cache-v2.0.0';
+const CACHE_VERSION = 'jg-ga-cache-v2.4.0';
 const CORE_ASSETS = [
   './',
   './index.html',

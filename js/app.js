@@ -42,7 +42,7 @@ import {
   copyToClipboard,
   downloadFile
 } from './utils/format.js';
-import { buildDailyBriefingText } from './utils/ui.js';
+import { buildDailyBriefingText, flashCopiedButton } from './utils/ui.js';
 import { openSmartDataLoader } from './importers/data-loader.js';
 
 import { renderDashboard } from './pages/dashboard.js';
@@ -77,16 +77,39 @@ let cmdkSelectedIndex = 0;
    Toast Notifications (Supports optional Action / Undo button)
    ============================================================================ */
 
+const TOAST_ICONS = {
+  success: '✓',
+  warning: '!',
+  danger: '×',
+  info: 'i'
+};
+
 export function showToast(message, type = 'info', { duration = 4200, actionLabel = '', onAction = null } = {}) {
   const stack = document.getElementById('toastStack');
   if (!stack) return;
 
+  // Keep UI clean by capping simultaneous toasts at 4
+  while (stack.children.length >= 4) {
+    stack.firstElementChild?.remove();
+  }
+
   const el = document.createElement('div');
   el.className = `toast ${type}`;
+  el.style.setProperty('--toast-duration', `${duration}ms`);
+
+  const body = document.createElement('div');
+  body.className = 'toast-body';
+
+  const icon = document.createElement('span');
+  icon.className = 'toast-icon';
+  icon.setAttribute('aria-hidden', 'true');
+  icon.textContent = TOAST_ICONS[type] || TOAST_ICONS.info;
+  body.appendChild(icon);
 
   const msgSpan = document.createElement('span');
   msgSpan.textContent = message;
-  el.appendChild(msgSpan);
+  body.appendChild(msgSpan);
+  el.appendChild(body);
 
   if (actionLabel && typeof onAction === 'function') {
     const btn = document.createElement('button');
@@ -99,6 +122,11 @@ export function showToast(message, type = 'info', { duration = 4200, actionLabel
     });
     el.appendChild(btn);
   }
+
+  const progress = document.createElement('div');
+  progress.className = 'toast-progress';
+  progress.setAttribute('aria-hidden', 'true');
+  el.appendChild(progress);
 
   stack.appendChild(el);
   setTimeout(() => {
@@ -297,7 +325,7 @@ function renderWorkbenchBody() {
     </div>
   `;
 
-  body.querySelector('#wbCopyBriefingBtn')?.addEventListener('click', copyDailyBriefingAction);
+  body.querySelector('#wbCopyBriefingBtn')?.addEventListener('click', (e) => copyDailyBriefingAction(e.currentTarget));
 
   body.querySelector('#wbTaskForm')?.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -315,16 +343,33 @@ function renderWorkbenchBody() {
     if (currentRoute === 'dashboard') renderCurrentRoute();
   });
 
+  // Optimistic UI: update row state instantly before persistence completes, rollback on error
   body.querySelectorAll('[data-wb-toggle]').forEach((chk) => {
     chk.addEventListener('change', () => {
       const target = tasks.find((t) => t.id === chk.dataset.wbToggle);
       if (!target) return;
+      const rowEl = chk.closest('.task-item');
       const nextStatus = chk.checked ? 'done' : 'todo';
-      upsertRecord('tasks', { ...target, status: nextStatus }, {
-        logSummary: `${nextStatus === 'done' ? 'Selesaikan' : 'Buka kembali'} tugas: ${target.title}`
+
+      rowEl?.classList.toggle('done', chk.checked);
+      rowEl?.classList.add('is-optimistic');
+
+      Promise.resolve().then(() => {
+        try {
+          upsertRecord('tasks', { ...target, status: nextStatus }, {
+            logSummary: `${nextStatus === 'done' ? 'Selesaikan' : 'Buka kembali'} tugas: ${target.title}`
+          });
+          rowEl?.classList.remove('is-optimistic');
+          renderWorkbenchBody();
+          if (currentRoute === 'dashboard') renderCurrentRoute();
+        } catch (err) {
+          // Rollback UI immediately if storage fails
+          chk.checked = !chk.checked;
+          rowEl?.classList.toggle('done', chk.checked);
+          rowEl?.classList.remove('is-optimistic');
+          showToast(`Gagal memperbarui tugas: ${err.message}`, 'danger');
+        }
       });
-      renderWorkbenchBody();
-      if (currentRoute === 'dashboard') renderCurrentRoute();
     });
   });
 
@@ -353,7 +398,7 @@ function renderWorkbenchBody() {
   });
 }
 
-export async function copyDailyBriefingAction() {
+export async function copyDailyBriefingAction(triggerBtn = null) {
   const text = buildDailyBriefingText({
     units: getCollection('units'),
     docs: getCollection('documents'),
@@ -363,6 +408,7 @@ export async function copyDailyBriefingAction() {
     tasks: getCollection('tasks')
   });
   const ok = await copyToClipboard(text);
+  if (ok && triggerBtn) flashCopiedButton(triggerBtn, 'Laporan Disalin!');
   showToast(
     ok ? 'Ringkasan Harian GA berhasil disalin! Siap ditempel ke WhatsApp / Email.' : 'Gagal menyalin laporan.',
     ok ? 'success' : 'danger'
@@ -420,7 +466,7 @@ function renderCurrentRoute() {
   const main = document.getElementById('appMain');
   const routeObj = ROUTES[currentRoute] || ROUTES.dashboard;
 
-  document.querySelectorAll('.nav-item[data-route]').forEach((btn) => {
+  document.querySelectorAll('.nav-item[data-route], .rail-btn[data-route]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.route === currentRoute);
   });
 
@@ -471,6 +517,22 @@ function updateChromeUI() {
   const openTaskCount = tasks.filter((t) => t.status !== 'done').length;
   const wbBadge = document.getElementById('workbenchTaskBadge');
   if (wbBadge) wbBadge.textContent = String(openTaskCount);
+
+  const liveTaskEl = document.getElementById('liveTaskCount');
+  if (liveTaskEl) {
+    liveTaskEl.textContent = String(openTaskCount);
+    liveTaskEl.classList.toggle('alert', openTaskCount > 0);
+  }
+
+  const criticalTotal = ppOverdueCount + fleetAlertCount;
+  const liveCritEl = document.getElementById('liveCriticalCount');
+  if (liveCritEl) {
+    liveCritEl.textContent = String(criticalTotal);
+    liveCritEl.classList.toggle('alert', criticalTotal > 0);
+  }
+
+  const railDot = document.getElementById('railTaskDot');
+  if (railDot) railDot.hidden = (openTaskCount + criticalTotal) === 0;
 
   // Sync pill
   const queue = getSyncQueue();
@@ -761,8 +823,8 @@ function boot() {
   }
   initServiceWorker();
 
-  // Sidebar navigation
-  document.querySelectorAll('.nav-item[data-route]').forEach((btn) => {
+  // Sidebar & Floating Icon Rail navigation
+  document.querySelectorAll('.nav-item[data-route], .rail-btn[data-route], .rail-brand[data-route], .rail-avatar[data-route]').forEach((btn) => {
     btn.addEventListener('click', () => navigate(btn.dataset.route));
   });
 
@@ -770,12 +832,18 @@ function boot() {
   document.getElementById('menuToggleBtn')?.addEventListener('click', openMobileSidebar);
   document.getElementById('sidebarOverlay')?.addEventListener('click', closeMobileSidebar);
   document.getElementById('sidebarCollapseBtn')?.addEventListener('click', toggleSidebarCollapse);
+  document.getElementById('railCollapseBtn')?.addEventListener('click', toggleSidebarCollapse);
 
   // Theme toggle
   document.getElementById('themeToggleBtn')?.addEventListener('click', toggleTheme);
 
   // Meja Kerja Syahrul Drawer
   document.getElementById('workbenchBtn')?.addEventListener('click', openWorkbenchDrawer);
+  document.getElementById('railWorkbenchBtn')?.addEventListener('click', openWorkbenchDrawer);
+  document.getElementById('navLiveTasks')?.addEventListener('click', () => {
+    closeMobileSidebar();
+    openWorkbenchDrawer();
+  });
   document.getElementById('workbenchCloseBtn')?.addEventListener('click', closeWorkbenchDrawer);
   document.getElementById('workbenchBackdrop')?.addEventListener('click', (e) => {
     if (e.target === e.currentTarget) closeWorkbenchDrawer();

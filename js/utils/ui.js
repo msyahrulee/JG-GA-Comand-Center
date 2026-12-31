@@ -356,3 +356,76 @@ export function buildDailyBriefingText({ units, docs, fleet, plans, opname, task
 export function renderDatalist(id, values = []) {
   return `<datalist id="${esc(id)}">${values.map((v) => `<option value="${esc(v)}"></option>`).join('')}</datalist>`;
 }
+
+/* ============================================================================
+   v2.1 Micro-Interaction Helpers
+   ============================================================================ */
+
+let activeLoadingCount = 0;
+
+/**
+ * Toggles the slim global loading bar at the bottom of the viewport.
+ */
+export function setBottomLoading(active) {
+  const bar = document.getElementById('bottomLoadingBar');
+  if (!bar) return;
+  if (active) activeLoadingCount += 1;
+  else activeLoadingCount = Math.max(0, activeLoadingCount - 1);
+  bar.classList.toggle('active', activeLoadingCount > 0);
+}
+
+/**
+ * Wraps an async action with a crisp inline button spinner + disabled state
+ * and activates the slim bottom loading bar until the promise settles.
+ */
+export async function withButtonLoading(btn, loadingText, asyncFn) {
+  if (!btn || btn.classList.contains('is-loading')) return;
+  const originalHtml = btn.innerHTML;
+  const originalDisabled = btn.disabled;
+  btn.disabled = true;
+  btn.classList.add('is-loading');
+  btn.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span><span>${esc(loadingText)}</span>`;
+  setBottomLoading(true);
+  try {
+    return await asyncFn();
+  } finally {
+    setBottomLoading(false);
+    btn.classList.remove('is-loading');
+    btn.disabled = originalDisabled;
+    btn.innerHTML = originalHtml;
+  }
+}
+
+/**
+ * Flashes a clicked copy button to "✓ Tersalin!" with emerald confirmation styling.
+ */
+export function flashCopiedButton(btn, label = 'Tersalin!') {
+  if (!btn) return;
+  if (btn.dataset.copyTimer) {
+    clearTimeout(Number(btn.dataset.copyTimer));
+  } else {
+    btn.dataset.origHtml = btn.innerHTML;
+  }
+  btn.classList.add('is-copied');
+  btn.textContent = `✓ ${label}`;
+  const tid = setTimeout(() => {
+    btn.classList.remove('is-copied');
+    if (btn.dataset.origHtml) {
+      btn.innerHTML = btn.dataset.origHtml;
+      delete btn.dataset.origHtml;
+    }
+    delete btn.dataset.copyTimer;
+  }, 1600);
+  btn.dataset.copyTimer = String(tid);
+}
+
+/**
+ * Renders table-shaped skeleton shimmer rows for real async loading states.
+ */
+export function renderSkeletonRows(cols = 6, rows = 4) {
+  const cells = Array.from({ length: cols })
+    .map(() => `<td><div class="skeleton" style="height:14px;width:82%;"></div></td>`)
+    .join('');
+  return Array.from({ length: rows }).map(() => `<tr>${cells}</tr>`).join('');
+}
+
