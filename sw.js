@@ -3,7 +3,7 @@
  * Offline-first asset caching with versioned invalidation and in-app update trigger.
  */
 
-const CACHE_VERSION = 'jg-ga-cache-v2.5.0';
+const CACHE_VERSION = 'jg-ga-cache-v2.6.0';
 const CORE_ASSETS = [
   './',
   './index.html',
@@ -15,6 +15,7 @@ const CORE_ASSETS = [
   './js/config.js',
   './js/storage.js',
   './js/data/seed.js',
+  './js/data/log-surat-sheet.js',
   './js/sync/supabase-sync.js',
   './js/sync/sheets-sync.js',
   './js/utils/format.js',

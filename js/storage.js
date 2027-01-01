@@ -8,6 +8,7 @@
 
 import { STORAGE_PREFIX, OPERATOR_PROFILE } from './config.js';
 import { buildSeedUnits, buildSeedData, isLegacySeedId } from './data/seed.js';
+import { SHEET_LOG_SURAT_DOCS } from './data/log-surat-sheet.js';
 import { uid, todayISO } from './utils/format.js';
 
 export const COLLECTIONS = [
@@ -120,6 +121,27 @@ export function initStore() {
       persistCollection('units');
     }
   }
+
+  // One-time idempotent load of real issued letters from "Sistem Document Control & Log Surat GA"
+  if (!localStorage.getItem(KEY('sheet_log_loaded_v26'))) {
+    const existingNums = new Set((state.documents || []).map((d) => String(d.doc_number || '').trim()));
+    const existingSheetIds = new Set((state.documents || []).filter((d) => d.sheet_log_id).map((d) => d.sheet_log_id));
+    let added = 0;
+    for (const doc of SHEET_LOG_SURAT_DOCS) {
+      if (existingNums.has(doc.doc_number) || (doc.sheet_log_id && existingSheetIds.has(doc.sheet_log_id))) {
+        continue;
+      }
+      state.documents.push({ ...doc });
+      existingNums.add(doc.doc_number);
+      if (doc.sheet_log_id) existingSheetIds.add(doc.sheet_log_id);
+      added += 1;
+    }
+    if (added > 0) {
+      persistCollection('documents');
+    }
+    localStorage.setItem(KEY('sheet_log_loaded_v26'), '1');
+  }
+
   return state;
 }
 
