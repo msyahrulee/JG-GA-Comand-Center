@@ -277,7 +277,7 @@ function openAnomalyModal(docs, ctx) {
 export function renderDocuments(container, ctx) {
   const units = getCollection('units');
   const allDocsInitial = getCollection('documents');
-  const nextPreviewInitial = generateNextDocNumber(allDocsInitial, viewState.filterType === 'all' ? 'EXT' : viewState.filterType, todayISO());
+  const nextPreviewInitial = generateNextDocNumber(allDocsInitial, viewState.filterType === 'all' ? 'NS' : viewState.filterType, todayISO());
 
   // Render static outer shell ONCE so typing in #docSearch NEVER loses cursor focus
   container.innerHTML = `
@@ -287,6 +287,7 @@ export function renderDocuments(container, ctx) {
         <p class="page-subtitle">Generator nomor surat anti-duplikasi lintas 27 unit bisnis · Nomor berikutnya: <strong class="mono" id="docNextPreview">${esc(nextPreviewInitial)}</strong></p>
       </div>
       <div class="page-actions">
+        <button class="btn btn-amber btn-sm" id="docSheetsSyncBtn" title="Sinkronisasi 2-Arah dengan Sistem Document Control & Log Surat GA">Sync Sheets</button>
         <button class="btn btn-secondary btn-sm" id="docAnomalyBtn">Cek Duplikat</button>
         <button class="btn btn-secondary btn-sm" id="docImportBtn">Impor Excel / CSV</button>
         <button class="btn btn-secondary btn-sm" id="docCopyTsvBtn">Salin TSV</button>
@@ -537,6 +538,62 @@ export function renderDocuments(container, ctx) {
   container.querySelector('#docAddBtn')?.addEventListener('click', () => openDocModal(null, ctx));
   container.querySelector('#docPrintBtn')?.addEventListener('click', () => window.print());
   container.querySelector('#docAnomalyBtn')?.addEventListener('click', () => openAnomalyModal(getFilteredDocs(getCollection('documents')), ctx));
+  container.querySelector('#docSheetsSyncBtn')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    if (!isSheetsSyncConfigured()) {
+      const cfg = getSheetsSyncConfig();
+      ctx.openModal({
+        title: 'Hubungkan Google Sheets (Sync 2-Arah)',
+        bodyHtml: `
+          <p class="text-secondary" style="margin-top:0;font-size:13px;">
+            Tempel <strong>Web app URL</strong> dari Google Apps Script yang dipasang di spreadsheet
+            <strong>Sistem Document Control &amp; Log Surat GA</strong> (kode siap pakai ada di file <code>google-apps-script/Code.gs</code>).
+          </p>
+          <div class="form-group">
+            <label class="form-label" for="sheetsUrlInput">Apps Script Web App URL (berakhiran /exec)</label>
+            <input type="url" id="sheetsUrlInput" class="input mono" placeholder="https://script.google.com/macros/s/.../exec" value="${esc(cfg.webAppUrl)}" />
+          </div>
+        `,
+        footerHtml: `
+          <button type="button" class="btn btn-secondary" id="sheetsCancelBtn">Batal</button>
+          <button type="button" class="btn btn-primary" id="sheetsSaveSyncBtn">Simpan &amp; Sync Sekarang</button>
+        `
+      });
+      document.getElementById('sheetsCancelBtn')?.addEventListener('click', ctx.closeModal);
+      document.getElementById('sheetsSaveSyncBtn')?.addEventListener('click', async () => {
+        const url = document.getElementById('sheetsUrlInput')?.value.trim() || '';
+        if (!url || !url.startsWith('https://')) {
+          ctx.showToast('Masukkan URL Google Apps Script Web App yang valid (https://...).', 'warning');
+          return;
+        }
+        saveSheetsSyncConfig({ webAppUrl: url });
+        ctx.closeModal();
+        try {
+          ctx.showToast('Menyinkronkan data dengan Google Sheets...', 'info');
+          const { pushRes, pullRes } = await syncDocumentsTwoWay();
+          ctx.showToast(`Sync 2-arah selesai! Pull: ${pullRes.imported} baru, ${pullRes.updated} diperbarui · Push: ${pushRes.inserted} baru, ${pushRes.updated} diperbarui.`, 'success', { duration: 6000 });
+          ctx.rerender();
+        } catch (err) {
+          ctx.showToast(`Gagal sync Google Sheets: ${err.message}`, 'danger', { duration: 6500 });
+        }
+      });
+      return;
+    }
+
+    const origText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Sync...';
+    try {
+      const { pushRes, pullRes } = await syncDocumentsTwoWay();
+      ctx.showToast(`Sync 2-arah selesai! Pull: ${pullRes.imported} baru, ${pullRes.updated} diperbarui · Push: ${pushRes.inserted} baru, ${pushRes.updated} diperbarui.`, 'success', { duration: 6000 });
+      ctx.rerender();
+    } catch (err) {
+      ctx.showToast(`Gagal sync Google Sheets: ${err.message}`, 'danger', { duration: 6500 });
+    } finally {
+      btn.disabled = false;
+      btn.textContent = origText;
+    }
+  });
   container.querySelector('#docImportBtn')?.addEventListener('click', () => {
     ctx.openDataLoader('documents', () => ctx.rerender());
   });
